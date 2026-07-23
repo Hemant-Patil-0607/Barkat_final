@@ -126,9 +126,9 @@ export class AddonTemplateService {
     if (existing.length > 0) return true // Already has templates
 
     const defaultTemplates = [
-      { addon_name: 'N.A. Tax', addon_type: 'rate_per_sqft' as const, amount: 0.09, is_enabled: true, sort_order: 1 },
-      { addon_name: 'Solar Contribution', addon_type: 'fixed' as const, amount: 3000, is_enabled: true, sort_order: 2 },
-      { addon_name: 'Cable Charges', addon_type: 'fixed' as const, amount: 1000, is_enabled: true, sort_order: 3 }
+      { addon_name: 'N.A. Tax', addon_type: 'rate_per_sqft' as const, amount: 0, is_enabled: false, sort_order: 1 },
+      { addon_name: 'Solar Contribution', addon_type: 'fixed' as const, amount: 0, is_enabled: false, sort_order: 2 },
+      { addon_name: 'Cable Charges', addon_type: 'fixed' as const, amount: 0, is_enabled: false, sort_order: 3 }
     ]
 
     return dbService.transaction(() => {
@@ -163,9 +163,27 @@ export class AddonTemplateService {
 
     const config = chargesConfig[0]
     const templates = [
-      { addon_name: 'N.A. Tax', addon_type: 'rate_per_sqft' as const, amount: config.na_tax_rate_per_sqft, is_enabled: true, sort_order: 1 },
-      { addon_name: 'Solar Contribution', addon_type: 'fixed' as const, amount: config.solar_contribution, is_enabled: true, sort_order: 2 },
-      { addon_name: 'Cable Charges', addon_type: 'fixed' as const, amount: config.cable_charges, is_enabled: true, sort_order: 3 }
+      {
+        addon_name: 'N.A. Tax',
+        addon_type: 'rate_per_sqft' as const,
+        amount: config.na_tax_rate_per_sqft,
+        is_enabled: config.na_tax_rate_per_sqft > 0,
+        sort_order: 1
+      },
+      {
+        addon_name: 'Solar Contribution',
+        addon_type: 'fixed' as const,
+        amount: config.solar_contribution,
+        is_enabled: config.solar_contribution > 0,
+        sort_order: 2
+      },
+      {
+        addon_name: 'Cable Charges',
+        addon_type: 'fixed' as const,
+        amount: config.cable_charges,
+        is_enabled: config.cable_charges > 0,
+        sort_order: 3
+      }
     ]
 
     return dbService.transaction(() => {

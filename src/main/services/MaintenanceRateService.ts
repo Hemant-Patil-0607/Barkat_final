@@ -54,7 +54,7 @@ class MaintenanceRateService {
         rate.rate_per_sqft,
         rate.gst_percent ?? 0,
         rate.penalty_percentage ?? null,
-        rate.billing_frequency || 'YEARLY'
+        rate.billing_frequency ?? null
       ]
     )
     return result.lastInsertRowid as number

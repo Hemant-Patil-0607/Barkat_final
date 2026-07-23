@@ -9,18 +9,23 @@ interface WorkingFinancialYearContextValue {
 const STORAGE_KEY = 'barkat-working-financial-year'
 
 const getInitialWorkingFinancialYear = (): string => {
-  const fallbackFY = getUpcomingFinancialYear(getCurrentFinancialYear())
+  const currentFY = getCurrentFinancialYear()
+  const legacyUpcomingFY = getUpcomingFinancialYear(currentFY)
 
   try {
     const stored = window.localStorage.getItem(STORAGE_KEY)
     if (stored && /^\d{4}-\d{2}$/.test(stored)) {
+      if (stored === legacyUpcomingFY) {
+        window.localStorage.setItem(STORAGE_KEY, currentFY)
+        return currentFY
+      }
       return stored
     }
   } catch {
-    // Ignore localStorage access errors and fall back to the next billing year.
+    // Ignore localStorage access errors and fall back to the live financial year.
   }
 
-  return fallbackFY
+  return currentFY
 }
 
 const WorkingFinancialYearContext = createContext<WorkingFinancialYearContextValue | undefined>(

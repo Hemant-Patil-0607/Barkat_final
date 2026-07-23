@@ -42,12 +42,12 @@ const UNIT_TYPE_OPTIONS = ['All', 'Plot', 'Bungalow', 'Garden'] as const
 
 const DEFAULT_PROJECT_CHARGES_CONFIG: ProjectChargesConfig = {
   project_id: 0,
-  na_tax_rate_per_sqft: 0.09,
-  solar_contribution: 3000,
-  cable_charges: 1000,
-  penalty_percentage: 21,
+  na_tax_rate_per_sqft: 0,
+  solar_contribution: 0,
+  cable_charges: 0,
+  penalty_percentage: 0,
   penalty_label: 'Penalty',
-  early_payment_discount_percentage: 10
+  early_payment_discount_percentage: 0
 }
 
 interface RateFormValues {
@@ -374,7 +374,7 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
           unit_type: values.unit_type || 'Bungalow',
           gst_percent: values.gst_percent ?? 0,
           penalty_percentage: values.penalty_percentage ?? null,
-          billing_frequency: values.billing_frequency || 'YEARLY'
+          billing_frequency: values.billing_frequency
         })
         await window.api.projects.saveChargesConfig({
           ...projectChargesConfig,
@@ -423,9 +423,9 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
       financial_year: rate.financial_year,
       unit_type: rate.unit_type || 'Bungalow',
       rate_per_sqft: rate.rate_per_sqft,
-      gst_percent: rate.gst_percent ?? 0,
+      gst_percent: rate.gst_percent ?? undefined,
       penalty_percentage: rate.penalty_percentage ?? undefined,
-      billing_frequency: rate.billing_frequency || 'YEARLY'
+      billing_frequency: rate.billing_frequency ?? undefined
     })
   }
 
@@ -569,7 +569,7 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
       QUARTERLY: 'Quarterly',
       HALFYEARLY: 'Half-Yearly'
     }
-    return frequencyMap[frequency] || frequency
+    return frequencyMap[frequency] || 'Not set'
   }, [])
 
   const rateColumns = [
@@ -794,14 +794,13 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
                     rateForm.resetFields()
                     rateForm.setFieldsValue({
                       financial_year: workingFinancialYear,
-                      unit_type: 'Bungalow',
                       billing_frequency: 'YEARLY'
                     })
                     setIsAddingRate(true)
                   }}
                   disabled={isAddingRate}
                 >
-                  {workingFinancialYear ? `Add Rate for ${workingFinancialYear}` : 'Add Rate'}
+                  {'Add Rate'}
                 </Button>
               </div>
             </FilterPanel>
@@ -866,7 +865,6 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
                 <Form.Item<RateFormValues>
                   name="gst_percent"
                   label="GST %"
-                  initialValue={0}
                   tooltip="GST added on top of maintenance"
               >
                 <InputNumber
@@ -882,8 +880,9 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
                   name="billing_frequency"
                   label="Billing Frequency"
                   initialValue="YEARLY"
+                  rules={[{ required: true, message: 'Billing frequency is required' }]}
                 >
-                  <Select aria-label="Billing frequency">
+                  <Select aria-label="Billing frequency" placeholder="Select billing frequency">
                     <Option value="YEARLY">Yearly</Option>
                     <Option value="MONTHLY">Monthly</Option>
                     <Option value="QUARTERLY">Quarterly</Option>

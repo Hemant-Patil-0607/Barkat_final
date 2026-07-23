@@ -1,7 +1,7 @@
 import { dbService } from '../db/database'
 import { projectService } from './ProjectService'
 import { getFYDeadline } from '../utils/dateUtils'
-import { normalizeMoney } from '../utils/money'
+import { normalizeDecimal, normalizeMoney } from '../utils/money'
 import { maintenanceLetterService } from './MaintenanceLetterService'
 import {
   calculateArrearsBreakdownForCurrentFinancialYear,
@@ -176,9 +176,9 @@ class DetailedMaintenanceLetterService {
       ...letter,
       base_amount: normalizeMoney(letter.base_amount),
       arrears: normalizeMoney(letter.arrears),
-      snapshot_rate_per_sqft: normalizeMoney(letter.snapshot_rate_per_sqft),
-      snapshot_penalty_percentage: normalizeMoney(letter.snapshot_penalty_percentage),
-      snapshot_discount_percentage: normalizeMoney(letter.snapshot_discount_percentage),
+      snapshot_rate_per_sqft: normalizeDecimal(letter.snapshot_rate_per_sqft),
+      snapshot_penalty_percentage: normalizeDecimal(letter.snapshot_penalty_percentage),
+      snapshot_discount_percentage: normalizeDecimal(letter.snapshot_discount_percentage),
       discount_amount: normalizeMoney(letter.discount_amount),
       final_amount: normalizeMoney(letter.final_amount)
     }
@@ -292,9 +292,9 @@ class DetailedMaintenanceLetterService {
     )
     const storedRate =
       snapshotRatePerSqft > 0
-        ? normalizeMoney(snapshotRatePerSqft)
+        ? normalizeDecimal(snapshotRatePerSqft)
         : unit?.area_sqft
-          ? normalizeMoney(baseAmount / unit.area_sqft)
+          ? normalizeDecimal(baseAmount / unit.area_sqft)
           : 0
 
     return {

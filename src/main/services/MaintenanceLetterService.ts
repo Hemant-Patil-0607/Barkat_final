@@ -4,7 +4,7 @@ import { BasePDFGenerator } from './BasePDFGenerator'
 import fs from 'fs'
 import path from 'path'
 import { PDFFont, rgb } from 'pdf-lib'
-import { normalizeMoney } from '../utils/money'
+import { normalizeDecimal, normalizeMoney } from '../utils/money'
 import { getUserDataPath } from '../utils/runtimePaths'
 import {
   calculateArrearsBreakdownForCurrentFinancialYear,
@@ -277,9 +277,9 @@ class MaintenanceLetterService extends BasePDFGenerator {
 
     return {
       id: rate.id,
-      ratePerSqft: normalizeMoney(rate.rate_per_sqft),
+      ratePerSqft: normalizeDecimal(rate.rate_per_sqft),
       gstPercent: normalizeMoney(rate.gst_percent || 0),
-      penaltyPercentage: normalizeMoney(rate.penalty_percentage ?? fallbackPenaltyPercentage ?? 0)
+      penaltyPercentage: normalizeDecimal(rate.penalty_percentage ?? fallbackPenaltyPercentage ?? 0)
     }
   }
 
@@ -303,7 +303,7 @@ class MaintenanceLetterService extends BasePDFGenerator {
 
     const selectedSlab =
       (dueDate ? earlySlabs.find((slab) => slab.due_date === dueDate) : undefined) || earlySlabs[0]
-    const percentage = normalizeMoney(selectedSlab?.discount_percentage || 0)
+    const percentage = normalizeDecimal(selectedSlab?.discount_percentage || 0)
 
     return {
       percentage,
@@ -506,17 +506,17 @@ class MaintenanceLetterService extends BasePDFGenerator {
     const unit = this.getUnitChargeContext(letter.unit_id)
     const savedRatePerSqft =
       Number(letter.snapshot_rate_per_sqft || 0) > 0
-        ? normalizeMoney(letter.snapshot_rate_per_sqft || 0)
+        ? normalizeDecimal(letter.snapshot_rate_per_sqft || 0)
         : unit.areaSqft > 0
-          ? normalizeMoney((letter.base_amount || 0) / unit.areaSqft)
+          ? normalizeDecimal((letter.base_amount || 0) / unit.areaSqft)
           : 0
     const savedDiscountPercentage =
       Number(letter.snapshot_discount_percentage || 0) > 0
-        ? normalizeMoney(letter.snapshot_discount_percentage || 0)
+        ? normalizeDecimal(letter.snapshot_discount_percentage || 0)
         : letter.base_amount > 0 && letter.discount_amount > 0
-          ? normalizeMoney((letter.discount_amount / letter.base_amount) * 100)
+          ? normalizeDecimal((letter.discount_amount / letter.base_amount) * 100)
           : 0
-    const savedPenaltyPercentage = normalizeMoney(letter.snapshot_penalty_percentage || 0)
+    const savedPenaltyPercentage = normalizeDecimal(letter.snapshot_penalty_percentage || 0)
 
     let currentRatePerSqft: number | null = null
     let currentDiscountPercentage: number | null = null
@@ -1737,9 +1737,9 @@ class MaintenanceLetterService extends BasePDFGenerator {
 
     const ratePerSqft =
       Number(letter.snapshot_rate_per_sqft || 0) > 0
-        ? normalizeMoney(letter.snapshot_rate_per_sqft || 0)
+        ? normalizeDecimal(letter.snapshot_rate_per_sqft || 0)
         : plotArea > 0
-          ? normalizeMoney(baseAmount / plotArea)
+          ? normalizeDecimal(baseAmount / plotArea)
           : 0
     const roundedRatePerSqft = Number.isFinite(ratePerSqft)
       ? Math.round(ratePerSqft * 100) / 100

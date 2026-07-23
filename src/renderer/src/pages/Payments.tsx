@@ -18,7 +18,8 @@ import {
   Progress,
   Alert,
   Row,
-  Col
+  Col,
+  Spin
 } from 'antd'
 import {
   PlusOutlined,
@@ -202,6 +203,9 @@ const Payments: React.FC = () => {
   const [receiptTaskId, setReceiptTaskId] = useState<string | null>(null)
   const [lastAutoFilledAmount, setLastAutoFilledAmount] = useState<number | null>(null)
   const [lastAutoFillKey, setLastAutoFillKey] = useState<string | null>(null)
+  const [receiptPreviewVisible, setReceiptPreviewVisible] = useState(false)
+  const [receiptPreviewLoading, setReceiptPreviewLoading] = useState(false)
+  const [currentReceiptPayment, setCurrentReceiptPayment] = useState<Payment | null>(null)
   const yearMatchedLetters = useMemo(() => {
     if (!formUnitId || !formFinancialYear) {
       return []
@@ -931,6 +935,26 @@ const Payments: React.FC = () => {
     }
   }
 
+  const handlePreviewReceipt = async (payment: Payment): Promise<void> => {
+    if (!payment.id) return
+    
+    try {
+      setReceiptPreviewLoading(true)
+      setCurrentReceiptPayment(payment)
+      setReceiptPreviewVisible(true)
+    } catch (error) {
+      console.error('Failed to preview receipt:', error)
+      message.error('Could not preview receipt')
+    } finally {
+      setReceiptPreviewLoading(false)
+    }
+  }
+
+  const handleCloseReceiptPreview = (): void => {
+    setReceiptPreviewVisible(false)
+    setCurrentReceiptPayment(null)
+  }
+
   const handleBulkModalCancel = (): void => {
     setIsBulkModalOpen(false)
     setBulkModalStep('config')
@@ -1229,8 +1253,9 @@ const Payments: React.FC = () => {
       title: 'Actions',
       key: 'actions',
       className: 'payments-actions-column',
-      width: 172,
+      width: 212,
       align: 'right' as const,
+      fixed: 'right' as const,
       render: (_: unknown, record: Payment) => (
         <Space className="table-row-actions" size="small">
           <Button
@@ -1243,25 +1268,27 @@ const Payments: React.FC = () => {
           >
             Receipt
           </Button>
-          <Button
-            size="small"
-            icon={<EditOutlined />}
-            onClick={() => record.id && handleEditReceipt(record.id)}
-            title="Edit Payment"
-            aria-label={`Edit payment for unit ${record.unit_number}`}
-          >
-            Edit
-          </Button>
-          <Button
-            size="small"
-            icon={<DeleteOutlined />}
-            danger
-            onClick={() => record.id && handleDelete(record.id)}
-            title="Delete Payment"
-            aria-label={`Delete payment for unit ${record.unit_number}`}
-          >
-            Delete
-          </Button>
+          <span onClick={(e) => e.stopPropagation()}>
+            <ActionMenuButton
+              label="More"
+              ariaLabel={`More actions for payment of unit ${record.unit_number}`}
+              items={[
+                {
+                  key: 'edit',
+                  icon: <EditOutlined />,
+                  label: 'Edit Payment',
+                  onClick: () => record.id && handleEditReceipt(record.id)
+                },
+                {
+                  key: 'delete',
+                  icon: <DeleteOutlined />,
+                  label: 'Delete Payment',
+                  danger: true,
+                  onClick: () => record.id && handleDelete(record.id)
+                }
+              ]}
+            />
+          </span>
         </Space>
       )
     }
@@ -1486,6 +1513,10 @@ const Payments: React.FC = () => {
           }}
           virtual={filteredPayments.length > 100}
           scroll={{ x: 1200, y: filteredPayments.length > 100 ? 620 : undefined }}
+          onRow={(record) => ({
+            onClick: () => handlePreviewReceipt(record),
+            style: { cursor: 'pointer' }
+          })}
         />
       </div>
 
@@ -2149,6 +2180,186 @@ const Payments: React.FC = () => {
           )}
         </Form>
         </div>
+      </Modal>
+
+      {/* Receipt Preview Modal */}
+      <Modal
+        title={`Receipt - ${currentReceiptPayment?.unit_number}`}
+        open={receiptPreviewVisible}
+        onCancel={handleCloseReceiptPreview}
+        destroyOnClose
+        width={700}
+        footer={null}
+        className="mobile-fullscreen-modal"
+      >
+        {receiptPreviewLoading ? (
+          <div style={{ textAlign: 'center', padding: '60px 20px' }}>
+            <Spin size="large" />
+          </div>
+        ) : currentReceiptPayment ? (
+          <div style={{ padding: '20px 0' }}>
+            {/* Key Info Cards */}
+            <Row gutter={[16, 16]} style={{ marginBottom: '32px' }}>
+              <Col span={12}>
+                <div style={{ 
+                  background: '#f8fafc', 
+                  padding: '20px', 
+                  borderRadius: '12px',
+                  border: '1px solid #e2e8f0'
+                }}>
+                  <div style={{ 
+                    color: '#64748b', 
+                    fontSize: '13px', 
+                    marginBottom: '8px',
+                    fontWeight: '500'
+                  }}>
+                    Receipt Number
+                  </div>
+                  <div style={{ 
+                    fontSize: '20px', 
+                    fontWeight: '700',
+                    color: '#1e293b'
+                  }}>
+                    {currentReceiptPayment.receipt_number || 'Not Generated'}
+                  </div>
+                </div>
+              </Col>
+              <Col span={12}>
+                <div style={{ 
+                  background: '#f8fafc', 
+                  padding: '20px', 
+                  borderRadius: '12px',
+                  border: '1px solid #e2e8f0'
+                }}>
+                  <div style={{ 
+                    color: '#64748b', 
+                    fontSize: '13px', 
+                    marginBottom: '8px',
+                    fontWeight: '500'
+                  }}>
+                    Amount Paid
+                  </div>
+                  <div style={{ 
+                    fontSize: '20px', 
+                    fontWeight: '700',
+                    color: '#059669'
+                  }}>
+                    Rs. {currentReceiptPayment.payment_amount.toLocaleString('en-IN')}
+                  </div>
+                </div>
+              </Col>
+            </Row>
+
+            {/* Payment Details */}
+            <div style={{ marginBottom: '24px' }}>
+              <h4 style={{ 
+                margin: '0 0 16px 0', 
+                fontSize: '16px',
+                color: '#1e293b',
+                fontWeight: '600'
+              }}>
+                Payment Details
+              </h4>
+              <Row gutter={[16, 12]}>
+                <Col span={12}>
+                  <div>
+                    <span style={{ color: '#64748b', fontSize: '13px' }}>Unit</span>
+                    <div style={{ fontSize: '15px', fontWeight: '500', marginTop: '4px' }}>
+                      {currentReceiptPayment.unit_number}
+                    </div>
+                  </div>
+                </Col>
+                <Col span={12}>
+                  <div>
+                    <span style={{ color: '#64748b', fontSize: '13px' }}>Owner</span>
+                    <div style={{ fontSize: '15px', fontWeight: '500', marginTop: '4px' }}>
+                      {currentReceiptPayment.owner_name || 'No owner assigned'}
+                    </div>
+                  </div>
+                </Col>
+                <Col span={12}>
+                  <div>
+                    <span style={{ color: '#64748b', fontSize: '13px' }}>Payment Date</span>
+                    <div style={{ fontSize: '15px', fontWeight: '500', marginTop: '4px' }}>
+                      {dayjs(currentReceiptPayment.payment_date).format('DD MMM YYYY')}
+                    </div>
+                  </div>
+                </Col>
+                <Col span={12}>
+                  <div>
+                    <span style={{ color: '#64748b', fontSize: '13px' }}>Payment Mode</span>
+                    <div style={{ fontSize: '15px', fontWeight: '500', marginTop: '4px' }}>
+                      {currentReceiptPayment.payment_mode}
+                    </div>
+                  </div>
+                </Col>
+                {currentReceiptPayment.cheque_number && (
+                  <Col span={12}>
+                    <div>
+                      <span style={{ color: '#64748b', fontSize: '13px' }}>Reference #</span>
+                      <div style={{ fontSize: '15px', fontWeight: '500', marginTop: '4px' }}>
+                        {currentReceiptPayment.cheque_number}
+                      </div>
+                    </div>
+                  </Col>
+                )}
+                {currentReceiptPayment.financial_year && (
+                  <Col span={12}>
+                    <div>
+                      <span style={{ color: '#64748b', fontSize: '13px' }}>Financial Year</span>
+                      <div style={{ fontSize: '15px', fontWeight: '500', marginTop: '4px' }}>
+                        {currentReceiptPayment.financial_year}
+                      </div>
+                    </div>
+                  </Col>
+                )}
+              </Row>
+            </div>
+
+            {/* Remarks */}
+            {currentReceiptPayment.remarks && (
+              <div style={{ marginBottom: '32px' }}>
+                <h4 style={{ 
+                  margin: '0 0 8px 0', 
+                  fontSize: '16px',
+                  color: '#1e293b',
+                  fontWeight: '600'
+                }}>
+                  Remarks
+                </h4>
+                <div style={{ 
+                  background: '#f8fafc', 
+                  padding: '12px 16px', 
+                  borderRadius: '8px',
+                  fontSize: '14px',
+                  color: '#475569'
+                }}>
+                  {currentReceiptPayment.remarks}
+                </div>
+              </div>
+            )}
+
+            {/* Actions */}
+            <div style={{ 
+              display: 'flex', 
+              justifyContent: 'flex-end',
+              gap: '12px',
+              paddingTop: '24px',
+              borderTop: '1px solid #e2e8f0'
+            }}>
+              <Button onClick={handleCloseReceiptPreview}>
+                Close
+              </Button>
+              <Button
+                type="primary"
+                icon={<PrinterOutlined />}
+                onClick={() => currentReceiptPayment.id && handlePrintReceipt(currentReceiptPayment.id)}
+              >
+                Generate Receipt
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </Modal>
     </div>
   )

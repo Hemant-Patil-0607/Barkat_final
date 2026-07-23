@@ -44,6 +44,7 @@ import {
 import { readExcelWorkbook } from '../utils/excelReader'
 import { showCompletionWithNextStep } from '../utils/workflowGuidance'
 import MaintenanceRateModal from '../components/MaintenanceRateModal'
+import ActionMenuButton from '../components/shared/ActionMenuButton'
 import FilterPanel, {
   createSearchFilter,
   createSelectFilter
@@ -93,12 +94,12 @@ const DEFAULT_PROJECT_FORM_VALUES: Partial<Project> = {
 
 const DEFAULT_PROJECT_CHARGES_CONFIG: ProjectChargesConfig = {
   project_id: 0,
-  na_tax_rate_per_sqft: 0.09,
-  solar_contribution: 3000,
-  cable_charges: 1000,
-  penalty_percentage: 21,
+  na_tax_rate_per_sqft: 0,
+  solar_contribution: 0,
+  cable_charges: 0,
+  penalty_percentage: 0,
   penalty_label: 'Penalty',
-  early_payment_discount_percentage: 10
+  early_payment_discount_percentage: 0
 }
 
 const getProjectDefaultSectorConfig = (
@@ -984,29 +985,40 @@ const Projects: React.FC = () => {
       title: 'Action',
       key: 'actions',
       align: 'center' as const,
-      width: 250,
+      width: 200,
       render: (_: unknown, record: Project) => (
         <Space className="table-row-actions" size="small">
           <Tooltip title="Manage Rates">
-            <Button icon={<ToolOutlined />} onClick={() => handleRates(record)} size="small">
+            <Button
+              type="primary"
+              icon={<ToolOutlined />}
+              onClick={() => handleRates(record)}
+              size="small"
+            >
               Rates
             </Button>
           </Tooltip>
-          <Tooltip title="Edit Project">
-            <Button icon={<EditOutlined />} onClick={() => handleEdit(record)} size="small">
-              Edit
-            </Button>
-          </Tooltip>
-          <Tooltip title="Delete Project">
-            <Button
-              icon={<DeleteOutlined />}
-              danger
-              onClick={() => handleDelete(record.id!)}
-              size="small"
-            >
-              Delete
-            </Button>
-          </Tooltip>
+          <span>
+            <ActionMenuButton
+              label="More"
+              ariaLabel={`More actions for project ${record.name}`}
+              items={[
+                {
+                  key: 'edit',
+                  icon: <EditOutlined />,
+                  label: 'Edit Project',
+                  onClick: () => handleEdit(record)
+                },
+                {
+                  key: 'delete',
+                  icon: <DeleteOutlined />,
+                  label: 'Delete Project',
+                  danger: true,
+                  onClick: () => handleDelete(record.id!)
+                }
+              ]}
+            />
+          </span>
         </Space>
       )
     }
@@ -1015,83 +1027,60 @@ const Projects: React.FC = () => {
   return (
     <div className="page-screen">
       {modalContextHolder}
-      {/* Header */}
-      <div className="page-hero">
-        <div
-          className="responsive-page-header"
-          style={{
-            marginBottom: 24,
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: 16
-          }}
-        >
-          <div>
-            <Typography.Title level={2} style={{ margin: 0 }}>
-              Projects
-            </Typography.Title>
-            <Text type="secondary" className="page-hero-subtitle">
-              Set up projects, imports, and billing readiness.
-            </Text>
-            <Text
-              type="secondary"
-              className="page-helper-text"
-              style={{ display: 'block', marginTop: 8 }}
-            >
-              Pick the billing year and finish setup for that year only.
-            </Text>
-          </div>
-          <Space wrap className="responsive-action-bar">
-            <Upload
-              beforeUpload={(file) => {
-                handleStandardWorkbookImport(file)
-                return false
-              }}
-              showUploadList={false}
-              accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-            >
-              <Button icon={<UploadOutlined />}>Import Standard Workbook</Button>
-            </Upload>
-            <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
-              Add Project
-            </Button>
-          </Space>
+      <div className="project-page-header">
+        <div className="project-page-header-copy">
+          <Typography.Title level={2} style={{ margin: 0 }}>
+            Projects
+          </Typography.Title>
+          <Text type="secondary" className="project-page-header-subtitle">
+            Manage projects, workbook imports, and year-wise billing setup.
+          </Text>
         </div>
+        <Space wrap className="responsive-action-bar">
+          <Upload
+            beforeUpload={(file) => {
+              handleStandardWorkbookImport(file)
+              return false
+            }}
+            showUploadList={false}
+            accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+          >
+            <Button icon={<UploadOutlined />}>Import Workbook</Button>
+          </Upload>
+          <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+            Add Project
+          </Button>
+        </Space>
       </div>
 
-      <Card style={{ marginBottom: 16 }}>
-          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-            <Space wrap align="center" size={12}>
-              <Text strong>Working Financial Year</Text>
-              <Dropdown
-                trigger={['hover', 'click']}
-                placement="bottomLeft"
-                classNames={{ root: 'app-filter-dropdown-menu' }}
-                disabled={loading}
-                menu={{
-                  items: workingFYOptions.map((option) => ({
-                    key: String(option.value),
-                    label: option.label,
-                    onClick: () => setWorkingFY(String(option.value))
-                  }))
-                }}
-              >
-                <Button className="app-filter-dropdown-button" style={{ minWidth: 220 }} disabled={loading}>
-                  {loading
-                    ? 'Loading financial year...'
-                    : workingFYOptions.find((option) => option.value === workingFY)?.label || workingFY}
-                </Button>
-              </Dropdown>
-            </Space>
-          <Alert
-            type="info"
-            showIcon
-            title={`Billing setup for FY ${workingFY}`}
-            description={`Add units, sector bank details, and rates for ${workingFY}, then generate letters and receipts.`}
-          />
-        </Space>
+      <Card className="project-working-fy-card" style={{ marginBottom: 16 }}>
+        <div className="project-working-fy-row">
+          <div className="project-working-fy-copy">
+            <Text strong>Working Financial Year</Text>
+            <Text type="secondary" className="project-working-fy-note">
+              Use this year for setup, rates, and billing checks.
+            </Text>
+          </div>
+          <Dropdown
+            trigger={['hover', 'click']}
+            placement="bottomLeft"
+            classNames={{ root: 'app-filter-dropdown-menu' }}
+            disabled={loading}
+            menu={{
+              items: workingFYOptions.map((option) => ({
+                key: String(option.value),
+                label: option.label,
+                onClick: () => setWorkingFY(String(option.value))
+              }))
+            }}
+          >
+            <Button className="app-filter-dropdown-button" style={{ minWidth: 220 }} disabled={loading}>
+              {loading
+                ? 'Loading financial year...'
+                : workingFYOptions.find((option) => option.value === workingFY)?.label || workingFY}
+            </Button>
+          </Dropdown>
+        </div>
       </Card>
 
       {selectedRowKeys.length > 0 && (
@@ -1181,7 +1170,7 @@ const Projects: React.FC = () => {
                             type="primary"
                             className="project-setup-alert-button"
                           >
-                            {`Add Rates for ${workingFY}`}
+                            {'Add Rates'}
                           </Button>
                         )}
                         {needsUnits && (

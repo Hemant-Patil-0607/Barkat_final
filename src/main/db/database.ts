@@ -650,7 +650,7 @@ class DatabaseService {
         CREATE TABLE IF NOT EXISTS project_charges_config (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           project_id INTEGER NOT NULL UNIQUE,
-          na_tax_rate_per_sqft REAL DEFAULT 0.09,
+          na_tax_rate_per_sqft REAL DEFAULT 0,
           solar_contribution REAL DEFAULT 0,
           cable_charges REAL DEFAULT 0,
           penalty_percentage REAL DEFAULT 0,

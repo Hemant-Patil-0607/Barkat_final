@@ -23,10 +23,10 @@ export const CONFIG = {
 
   // Business Logic Constants
   BUSINESS: {
-    DISCOUNT_RATE: 0.1, // 10% early payment discount
-    DEFAULT_RATE_PER_SQFT: 3.6,
+    DISCOUNT_RATE: 0,
+    DEFAULT_RATE_PER_SQFT: 0,
     BUNGALOW_MULTIPLIER: 1.3,
-    PENALTY_RATE: 0.21, // 21% annual penalty rate
+    PENALTY_RATE: 0, // default penalty rate; project/rate setup can override
     MIN_PAYMENT_AMOUNT: 1
   },
 

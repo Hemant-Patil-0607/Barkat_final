@@ -687,13 +687,8 @@ const Billing: React.FC = () => {
     setRateDueDateHint(null)
     setCurrentLetter(null)
     
-    // Set default add-ons for new letters
     form.setFieldsValue({
-      add_ons: [
-        { addon_name: 'N.A. Tax', addon_amount: 0 },
-        { addon_name: 'Solar Contribution', addon_amount: 0 },
-        { addon_name: 'Cable Charges', addon_amount: 0 }
-      ]
+      add_ons: []
     })
     
     setIsModalOpen(true)
@@ -1945,6 +1940,7 @@ const Billing: React.FC = () => {
     })) || []
 
   const showSourceHistory =
+    carriedForwardRows.length > 1 &&
     sourceHistoryRows.length > 0 &&
     (
       sourceHistoryRows.length !== carriedForwardRows.length ||
@@ -1971,7 +1967,6 @@ const Billing: React.FC = () => {
       amount: Number(addOn.addon_amount || 0)
     }))
   ]
-  const arrearsDetailRows = showSourceHistory ? sourceHistoryRows : carriedForwardRows
 
   return (
     <div className="page-screen">
@@ -2889,6 +2884,7 @@ const Billing: React.FC = () => {
         title={`Letter Breakdown for ${currentLetter?.unit_number} (${currentLetter?.financial_year})`}
         open={addOnsModalVisible}
         onCancel={handleCloseBreakdownModal}
+        destroyOnClose
         width={900}
         footer={null}
         className="mobile-fullscreen-modal letter-breakdown-modal"
@@ -2999,9 +2995,10 @@ const Billing: React.FC = () => {
                   </div>
                 </div>
 
-                {arrearsDetailRows.length > 0 && (
+                {carriedForwardRows.length > 0 && (
                   <div className="letter-breakdown-section">
                     <Collapse
+                      defaultActiveKey={previousArrearsTotal > 0 ? ['previous-arrears'] : []}
                       ghost
                       className="letter-breakdown-collapse"
                       items={[
@@ -3012,7 +3009,7 @@ const Billing: React.FC = () => {
                               <div>
                                 <div className="letter-breakdown-section-title">Previous Arrears</div>
                                 <div className="letter-breakdown-section-subtitle">
-                                  Open to view year-wise arrears details.
+                                  Year-wise arrears details.
                                 </div>
                               </div>
                               <strong className="letter-breakdown-collapse-value">
@@ -3022,51 +3019,120 @@ const Billing: React.FC = () => {
                           ),
                           children: (
                             <div className="letter-breakdown-collapse-content">
-                              <Table
-                                className="letter-breakdown-table"
-                                size="small"
-                                pagination={false}
-                                rowKey="key"
-                                dataSource={arrearsDetailRows}
-                                columns={[
-                                  {
-                                    title: 'Year',
-                                    dataIndex: 'financialYear',
-                                    key: 'financialYear',
-                                    width: 140
-                                  },
-                                  {
-                                    title: 'Outstanding',
-                                    dataIndex: 'outstanding',
-                                    key: 'outstanding',
-                                    align: 'right',
-                                    width: 140,
-                                    render: (value: number) => formatCurrency(value)
-                                  },
-                                  {
-                                    title: currentLetterCalculation.penalty_label || 'Penalty',
-                                    dataIndex: 'penalty',
-                                    key: 'penalty',
-                                    align: 'right',
-                                    width: 140,
-                                    render: (value: number) => formatCurrency(value)
-                                  },
-                                  {
-                                    title: 'Total',
-                                    dataIndex: 'total',
-                                    key: 'total',
-                                    align: 'right',
-                                    width: 150,
-                                    render: (value: number) => <strong>{formatCurrency(value)}</strong>
-                                  }
-                                ]}
-                              />
-                              <div className="letter-breakdown-summary letter-breakdown-summary-compact">
-                                <div className="letter-breakdown-summary-row is-final">
-                                  <span>Total Previous Arrears</span>
-                                  <strong>{formatCurrency(previousArrearsTotal)}</strong>
+                              {carriedForwardRows.length === 1 ? (
+                                <div className="letter-breakdown-arrears-strip">
+                                  <div className="letter-breakdown-arrears-cell">
+                                    <span className="letter-breakdown-arrears-label">Year</span>
+                                    <strong>{carriedForwardRows[0].financialYear}</strong>
+                                  </div>
+                                  <div className="letter-breakdown-arrears-cell">
+                                    <span className="letter-breakdown-arrears-label">Outstanding</span>
+                                    <strong>{formatCurrency(carriedForwardRows[0].outstanding)}</strong>
+                                  </div>
+                                  <div className="letter-breakdown-arrears-cell">
+                                    <span className="letter-breakdown-arrears-label">
+                                      {currentLetterCalculation.penalty_label || 'Penalty'}
+                                    </span>
+                                    <strong>{formatCurrency(carriedForwardRows[0].penalty)}</strong>
+                                  </div>
+                                  <div className="letter-breakdown-arrears-cell">
+                                    <span className="letter-breakdown-arrears-label">Total</span>
+                                    <strong>{formatCurrency(carriedForwardRows[0].total)}</strong>
+                                  </div>
                                 </div>
-                              </div>
+                              ) : (
+                                <Table
+                                  className="letter-breakdown-table"
+                                  size="small"
+                                  pagination={false}
+                                  rowKey="key"
+                                  dataSource={carriedForwardRows}
+                                  columns={[
+                                    {
+                                      title: 'Year',
+                                      dataIndex: 'financialYear',
+                                      key: 'financialYear',
+                                      width: 140
+                                    },
+                                    {
+                                      title: 'Outstanding',
+                                      dataIndex: 'outstanding',
+                                      key: 'outstanding',
+                                      align: 'right',
+                                      width: 140,
+                                      render: (value: number) => formatCurrency(value)
+                                    },
+                                    {
+                                      title: currentLetterCalculation.penalty_label || 'Penalty',
+                                      dataIndex: 'penalty',
+                                      key: 'penalty',
+                                      align: 'right',
+                                      width: 140,
+                                      render: (value: number) => formatCurrency(value)
+                                    },
+                                    {
+                                      title: 'Total',
+                                      dataIndex: 'total',
+                                      key: 'total',
+                                      align: 'right',
+                                      width: 150,
+                                      render: (value: number) => <strong>{formatCurrency(value)}</strong>
+                                    }
+                                  ]}
+                                />
+                              )}
+
+                              {showSourceHistory && sourceHistoryRows.length > 0 && (
+                                <>
+                                  <div className="letter-breakdown-subsection">
+                                    <div className="letter-breakdown-subsection-title">
+                                      Source Years Merged Into Previous Year
+                                    </div>
+                                    <div className="letter-breakdown-subsection-note">
+                                      Older arrears up to 2025-26 were already consolidated into the previous year, so upcoming years carry that previous year forward as one balance.
+                                    </div>
+                                  </div>
+                                  <Table
+                                    className="letter-breakdown-table"
+                                    size="small"
+                                    pagination={false}
+                                    rowKey="key"
+                                    dataSource={sourceHistoryRows}
+                                    columns={[
+                                      {
+                                        title: 'Original Year',
+                                        dataIndex: 'financialYear',
+                                        key: 'financialYear',
+                                        width: 140
+                                      },
+                                      {
+                                        title: 'Outstanding',
+                                        dataIndex: 'outstanding',
+                                        key: 'outstanding',
+                                        align: 'right',
+                                        width: 140,
+                                        render: (value: number) => formatCurrency(value)
+                                      },
+                                      {
+                                        title: currentLetterCalculation.penalty_label || 'Penalty',
+                                        dataIndex: 'penalty',
+                                        key: 'penalty',
+                                        align: 'right',
+                                        width: 140,
+                                        render: (value: number) => formatCurrency(value)
+                                      },
+                                      {
+                                        title: 'Total',
+                                        dataIndex: 'total',
+                                        key: 'total',
+                                        align: 'right',
+                                        width: 150,
+                                        render: (value: number) => <strong>{formatCurrency(value)}</strong>
+                                      }
+                                    ]}
+                                  />
+                                </>
+                              )}
                             </div>
                           )
                         }

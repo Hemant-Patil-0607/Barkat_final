@@ -4343,6 +4343,55 @@ svg.anticon {
   gap: 12px;
 }
 
+.letter-breakdown-arrears-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(248, 252, 250, 0.98), rgba(243, 247, 245, 0.98));
+}
+
+.letter-breakdown-arrears-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.letter-breakdown-arrears-label {
+  color: #5b6e66;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.letter-breakdown-arrears-cell strong {
+  color: #13241d;
+  font-size: 16px;
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.letter-breakdown-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.letter-breakdown-subsection-title {
+  color: #13241d;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.letter-breakdown-subsection-note {
+  color: #5b6e66;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .letter-breakdown-collapse-label {
   width: 100%;
   display: flex;
@@ -4468,6 +4517,10 @@ svg.anticon {
 
   .letter-breakdown-value {
     font-size: 17px;
+  }
+
+  .letter-breakdown-arrears-strip {
+    grid-template-columns: 1fr 1fr;
   }
 
   .letter-breakdown-note,
@@ -4832,7 +4885,51 @@ svg.anticon {
   line-height: 1.3;
 }
 
+.project-page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.project-page-header-copy {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.project-page-header-subtitle {
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.project-working-fy-card.ant-card {
+  border-radius: 18px;
+}
+
+.project-working-fy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.project-working-fy-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.project-working-fy-note {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 @media (max-width: 767px) {
+  .project-page-header,
+  .project-working-fy-row,
   .responsive-action-bar {
     flex-direction: column;
     align-items: stretch;

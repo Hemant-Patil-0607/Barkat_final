@@ -892,12 +892,12 @@ class ProjectService {
     // Return defaults if no config exists
     return {
       project_id: projectId,
-      na_tax_rate_per_sqft: 0.09,
-      solar_contribution: 3000,
-      cable_charges: 1000,
-      penalty_percentage: 21,
+      na_tax_rate_per_sqft: 0,
+      solar_contribution: 0,
+      cable_charges: 0,
+      penalty_percentage: 0,
       penalty_label: 'Penalty',
-      early_payment_discount_percentage: 10
+      early_payment_discount_percentage: 0
     }
   }
 

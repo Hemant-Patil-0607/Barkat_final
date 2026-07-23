@@ -80,12 +80,12 @@ CREATE TABLE IF NOT EXISTS project_addon_templates (
 CREATE TABLE IF NOT EXISTS project_charges_config (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project_id INTEGER NOT NULL UNIQUE,
-  na_tax_rate_per_sqft REAL DEFAULT 0.09 CHECK(na_tax_rate_per_sqft >= 0),
-  solar_contribution REAL DEFAULT 3000 CHECK(solar_contribution >= 0),
-  cable_charges REAL DEFAULT 1000 CHECK(cable_charges >= 0),
-  penalty_percentage REAL DEFAULT 21 CHECK(penalty_percentage BETWEEN 0 AND 100),
+  na_tax_rate_per_sqft REAL DEFAULT 0 CHECK(na_tax_rate_per_sqft >= 0),
+  solar_contribution REAL DEFAULT 0 CHECK(solar_contribution >= 0),
+  cable_charges REAL DEFAULT 0 CHECK(cable_charges >= 0),
+  penalty_percentage REAL DEFAULT 0 CHECK(penalty_percentage BETWEEN 0 AND 100),
   penalty_label TEXT DEFAULT 'Penalty' CHECK(penalty_label IN ('Penalty', 'Late Payment Charges')),
-  early_payment_discount_percentage REAL DEFAULT 10 CHECK(early_payment_discount_percentage BETWEEN 0 AND 100),
+  early_payment_discount_percentage REAL DEFAULT 0 CHECK(early_payment_discount_percentage BETWEEN 0 AND 100),
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE

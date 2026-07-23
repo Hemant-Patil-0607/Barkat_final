@@ -27,6 +27,7 @@ import {
 import { Unit, Project } from '@preload/types'
 import { UNIT_TYPES, UNIT_TYPE_COLORS } from '../constants/unitTypes'
 import { appMessage as message } from '../utils/appMessage'
+import ActionMenuButton from '../components/shared/ActionMenuButton'
 import FilterPanel, {
   createRangeFilter,
   createSearchFilter,
@@ -425,7 +426,7 @@ const Units: React.FC = () => {
       title: 'Actions',
       key: 'actions',
       align: 'right' as const,
-      width: 220,
+      width: 252,
       fixed: 'right' as const,
       render: (_: unknown, record: Unit) => (
         <Space className="table-row-actions" size="small">
@@ -445,23 +446,27 @@ const Units: React.FC = () => {
           >
             Payment
           </Button>
-          <Button 
-            size="small" 
-            icon={<EditOutlined />} 
-            onClick={() => handleEdit(record)}
-            aria-label={`Edit unit ${record.unit_number}`}
-          >
-            Edit
-          </Button>
-          <Button
-            size="small"
-            icon={<DeleteOutlined />}
-            danger
-            onClick={() => handleDelete(record.id!)}
-            aria-label={`Delete unit ${record.unit_number}`}
-          >
-            Delete
-          </Button>
+          <span>
+            <ActionMenuButton
+              label="More"
+              ariaLabel={`More actions for unit ${record.unit_number}`}
+              items={[
+                {
+                  key: 'edit',
+                  icon: <EditOutlined />,
+                  label: 'Edit Unit',
+                  onClick: () => handleEdit(record)
+                },
+                {
+                  key: 'delete',
+                  icon: <DeleteOutlined />,
+                  label: 'Delete Unit',
+                  danger: true,
+                  onClick: () => handleDelete(record.id!)
+                }
+              ]}
+            />
+          </span>
         </Space>
       )
     }

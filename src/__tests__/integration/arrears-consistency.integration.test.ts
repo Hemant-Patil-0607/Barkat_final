@@ -9,7 +9,7 @@ jest.mock('electron', () => ({
   app: {
     getPath: jest.fn().mockReturnValue(TEST_DATA_DIR),
     isPackaged: false,
-    getVersion: jest.fn().mockReturnValue('1.2.0')
+    getVersion: jest.fn().mockReturnValue('1.3.0')
   },
   ipcMain: {
     handle: jest.fn(),
