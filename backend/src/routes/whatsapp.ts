@@ -29,8 +29,13 @@ router.post('/letter', requirePermission('whatsapp:write'), async (req, res, nex
   try {
     const { projectId, unitId, letterId, recipientPhone, pdfUrl } = req.body
     if (!projectId || !letterId || !recipientPhone) return res.status(400).json({ error: 'projectId, letterId, recipientPhone required', code: 'VALIDATION_ERROR' })
-    const pdf = pdfUrl ?? `https://storage.barkat.local/letters/${letterId}.pdf` // fallback — real URL from R2 (Phase 2F)
-    const result = await whatsappService.sendMaintenanceLetter({ projectId: Number(projectId), unitId: unitId ? Number(unitId) : letterId, letterId: Number(letterId), recipientPhone: String(recipientPhone), pdfUrl: String(pdf), userId: req.user!.id })
+    let pdf = pdfUrl as string | undefined
+    if (!pdf) {
+      const letter = await prisma.maintenanceLetter.findUnique({ where: { id: Number(letterId) }, select: { pdfStorageUrl: true } })
+      pdf = letter?.pdfStorageUrl ?? undefined
+    }
+    if (!pdf) return res.status(400).json({ error: 'pdfUrl required or letter has no pdfStorageUrl — upload PDF to R2 first', code: 'VALIDATION_ERROR' })
+    const result = await whatsappService.sendMaintenanceLetter({ projectId: Number(projectId), unitId: unitId ? Number(unitId) : Number(letterId), letterId: Number(letterId), recipientPhone: String(recipientPhone), pdfUrl: String(pdf), userId: req.user!.id })
     res.json(result)
   } catch (e) { next(e) }
 })
@@ -59,12 +64,19 @@ router.post('/receipt', requirePermission('whatsapp:write'), async (req, res, ne
   try {
     const { projectId, unitId, paymentId, recipientPhone, pdfUrl, receiptNumber } = req.body
     if (!projectId || !paymentId || !recipientPhone) return res.status(400).json({ error: 'projectId, paymentId, recipientPhone required', code: 'VALIDATION_ERROR' })
+    let pdf = pdfUrl as string | undefined
+    if (!pdf) {
+      const receipt = await prisma.receipt.findUnique({ where: { paymentId: Number(paymentId) }, select: { pdfStorageUrl: true, receiptNumber: true } })
+      pdf = receipt?.pdfStorageUrl ?? undefined
+      if (!receiptNumber && receipt?.receiptNumber) (req.body as Record<string, unknown>).receiptNumber = receipt.receiptNumber
+    }
+    if (!pdf) return res.status(400).json({ error: 'pdfUrl required or receipt has no pdfStorageUrl — upload receipt PDF to R2 first', code: 'VALIDATION_ERROR' })
     const result = await whatsappService.sendReceipt({
       projectId: Number(projectId),
       unitId: Number(unitId ?? 0),
       paymentId: Number(paymentId),
       recipientPhone: String(recipientPhone),
-      pdfUrl: String(pdfUrl ?? ''),
+      pdfUrl: String(pdf),
       receiptNumber: String(receiptNumber ?? paymentId),
       userId: req.user!.id,
     })

@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { validateBody } from '../middleware/validate'
 import { authenticate } from '../middleware/auth'
 import * as authService from '../services/authService'
+import * as passwordResetService from '../services/passwordResetService'
 
 const router = Router()
 
@@ -42,6 +43,24 @@ const changePasswordSchema = z.object({
 router.post('/change-password', authenticate, validateBody(changePasswordSchema), async (req, res, next) => {
   try {
     await authService.changePassword(req.user!.id, req.body.currentPassword, req.body.newPassword)
+    res.json({ success: true })
+  } catch (e) { next(e) }
+})
+
+router.post('/forgot-password', async (req, res, next) => {
+  try {
+    const { email } = req.body
+    if (!email) return res.status(400).json({ error: 'email required', code: 'VALIDATION_ERROR' })
+    const result = await passwordResetService.requestPasswordReset(email)
+    res.json(result)
+  } catch (e) { next(e) }
+})
+
+router.post('/reset-password', async (req, res, next) => {
+  try {
+    const { token, newPassword } = req.body
+    if (!token || !newPassword) return res.status(400).json({ error: 'token and newPassword required', code: 'VALIDATION_ERROR' })
+    await passwordResetService.resetPassword(token, newPassword)
     res.json({ success: true })
   } catch (e) { next(e) }
 })

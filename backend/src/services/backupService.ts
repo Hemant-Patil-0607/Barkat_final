@@ -22,14 +22,26 @@ export async function createCloudBackup(triggeredBy: string = 'manual'): Promise
   }
 
   const json = JSON.stringify(dump, null, 2)
-  const buffer = Buffer.from(json, 'utf-8')
+  let buffer = Buffer.from(json, 'utf-8')
   const checksum = crypto.createHash('sha256').update(buffer).digest('hex')
-  const key = `backups/${startedAt.toISOString().slice(0, 10)}/barkat-${Date.now()}.json`
+  const encKey = process.env.BACKUP_ENCRYPTION_KEY
+  let contentType = 'application/json'
+  let key = `backups/${startedAt.toISOString().slice(0, 10)}/barkat-${Date.now()}.json`
+  if (encKey && encKey.length >= 16) {
+    const keyBuf = crypto.createHash('sha256').update(encKey).digest()
+    const iv = crypto.randomBytes(12)
+    const cipher = crypto.createCipheriv('aes-256-gcm', keyBuf, iv)
+    const enc = Buffer.concat([cipher.update(buffer), cipher.final()])
+    const tag = cipher.getAuthTag()
+    buffer = Buffer.concat([iv, tag, enc])
+    contentType = 'application/octet-stream'
+    key = key.replace(/\.json$/, '.enc')
+  }
 
   let storageKey: string | null = null
   let storageUrl: string | null = null
   try {
-    const result = await uploadToR2(key, buffer, 'application/json')
+    const result = await uploadToR2(key, buffer, contentType)
     storageKey = result.key
     storageUrl = result.url
   } catch (e: unknown) {
@@ -51,6 +63,19 @@ export async function createCloudBackup(triggeredBy: string = 'manual'): Promise
       triggeredBy,
     },
   })
+
+  // Retention: keep last 30, delete older
+  try {
+    const keep = 30
+    const old = await prisma.backupLog.findMany({ orderBy: { createdAt: 'desc' }, skip: keep, select: { id: true, storageKey: true } })
+    if (old.length > 0) {
+      const { deleteFromR2 } = await import('./storageService')
+      for (const o of old) {
+        if (o.storageKey) { try { await deleteFromR2(o.storageKey) } catch { /* ignore */ } }
+        await prisma.backupLog.delete({ where: { id: o.id } })
+      }
+    }
+  } catch { /* retention is best-effort */ }
 
   return { id: log.id, key, sizeBytes: buffer.length }
 }

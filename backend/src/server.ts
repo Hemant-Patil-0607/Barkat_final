@@ -4,6 +4,8 @@ import cors from 'cors'
 import helmet from 'helmet'
 import rateLimit from 'express-rate-limit'
 
+import pinoHttp from 'pino-http'
+import { logger } from './utils/logger'
 import { errorHandler, notFound } from './middleware/error'
 import authRoutes from './routes/auth'
 import userRoutes from './routes/users'
@@ -20,6 +22,9 @@ import whatsappRoutes, { whatsappPublicRouter } from './routes/whatsapp'
 import backupRoutes from './routes/backup'
 
 const app = express()
+
+// Structured logging (redacts secrets via logger.ts)
+app.use(pinoHttp({ logger }))
 
 // Security headers
 app.use(helmet())
