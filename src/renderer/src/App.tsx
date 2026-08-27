@@ -4,6 +4,8 @@ import Layout from './components/Layout'
 import { App as AntdApp, ConfigProvider, Spin } from 'antd'
 import ErrorBoundary from './components/ErrorBoundary'
 import { WorkingFinancialYearProvider } from './context/WorkingFinancialYearContext'
+import { AuthProvider } from './context/AuthContext'
+import ProtectedRoute from './components/ProtectedRoute'
 import { bindMessageApi } from './utils/appMessage'
 import { bindNotificationApi } from './utils/appNotification'
 
@@ -14,6 +16,7 @@ const Billing = lazy(() => import('./pages/Billing'))
 const Payments = lazy(() => import('./pages/Payments'))
 const Reports = lazy(() => import('./pages/Reports'))
 const Settings = lazy(() => import('./pages/Settings'))
+const Login = lazy(() => import('./pages/Login'))
 
 const MESSAGE_CONFIG = {
   top: 88,
@@ -79,9 +82,9 @@ const App: React.FC = () => {
     >
       <AntdApp message={MESSAGE_CONFIG} notification={NOTIFICATION_CONFIG}>
         <AntdAppBridge>
-          <WorkingFinancialYearProvider>
-            <Router>
-              <Layout>
+          <AuthProvider>
+            <WorkingFinancialYearProvider>
+              <Router>
                 <ErrorBoundary>
                   <Suspense
                     fallback={
@@ -98,19 +101,31 @@ const App: React.FC = () => {
                     }
                   >
                     <Routes>
-                      <Route path="/" element={<Dashboard />} />
-                      <Route path="/projects" element={<Projects />} />
-                      <Route path="/units" element={<Units />} />
-                      <Route path="/billing" element={<Billing />} />
-                      <Route path="/payments" element={<Payments />} />
-                      <Route path="/reports" element={<Reports />} />
-                      <Route path="/settings" element={<Settings />} />
+                      <Route path="/login" element={<Login />} />
+                      <Route
+                        path="/*"
+                        element={
+                          <ProtectedRoute>
+                            <Layout>
+                              <Routes>
+                                <Route path="/" element={<Dashboard />} />
+                                <Route path="/projects" element={<Projects />} />
+                                <Route path="/units" element={<Units />} />
+                                <Route path="/billing" element={<Billing />} />
+                                <Route path="/payments" element={<Payments />} />
+                                <Route path="/reports" element={<Reports />} />
+                                <Route path="/settings" element={<Settings />} />
+                              </Routes>
+                            </Layout>
+                          </ProtectedRoute>
+                        }
+                      />
                     </Routes>
                   </Suspense>
                 </ErrorBoundary>
-              </Layout>
-            </Router>
-          </WorkingFinancialYearProvider>
+              </Router>
+            </WorkingFinancialYearProvider>
+          </AuthProvider>
         </AntdAppBridge>
       </AntdApp>
     </ConfigProvider>
