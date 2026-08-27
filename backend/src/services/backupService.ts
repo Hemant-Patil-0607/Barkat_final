@@ -7,18 +7,40 @@ import crypto from 'crypto'
 import { prisma } from '../db/prisma'
 import { uploadToR2 } from './storageService'
 
-export async function createCloudBackup(triggeredBy: string = 'manual'): Promise<{ id: string; key: string; sizeBytes: number }> {
+export async function createCloudBackup(
+  triggeredBy: string = 'manual'
+): Promise<{ id: string; key: string; sizeBytes: number }> {
   const startedAt = new Date()
 
   // Export critical tables as JSON (portable, no pg_dump dependency)
-  const tables = ['projects', 'units', 'project_sector_payment_configs', 'project_addon_templates', 'project_charges_config', 'maintenance_rates', 'maintenance_slabs', 'maintenance_letters', 'add_ons', 'payments', 'receipts', 'excel_import_log', 'settings', 'payment_links', 'whatsapp_logs'] as const
-  const dump: Record<string, unknown> = { _meta: { createdAt: startedAt.toISOString(), version: '1.0' } }
+  const tables = [
+    'projects',
+    'units',
+    'project_sector_payment_configs',
+    'project_addon_templates',
+    'project_charges_config',
+    'maintenance_rates',
+    'maintenance_slabs',
+    'maintenance_letters',
+    'add_ons',
+    'payments',
+    'receipts',
+    'excel_import_log',
+    'settings',
+    'payment_links',
+    'whatsapp_logs'
+  ] as const
+  const dump: Record<string, unknown> = {
+    _meta: { createdAt: startedAt.toISOString(), version: '1.0' }
+  }
 
   for (const t of tables) {
     try {
-      const rows = await prisma.$queryRawUnsafe(`SELECT * FROM "${t}" LIMIT 100000`) as unknown[]
+      const rows = (await prisma.$queryRawUnsafe(`SELECT * FROM "${t}" LIMIT 100000`)) as unknown[]
       dump[t] = rows
-    } catch { dump[t] = [] }
+    } catch {
+      dump[t] = []
+    }
   }
 
   const json = JSON.stringify(dump, null, 2)
@@ -47,7 +69,14 @@ export async function createCloudBackup(triggeredBy: string = 'manual'): Promise
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : String(e)
     await prisma.backupLog.create({
-      data: { fileName: key, status: 'failed', triggeredBy, errorMessage: message, sizeBytes: BigInt(buffer.length), checksum },
+      data: {
+        fileName: key,
+        status: 'failed',
+        triggeredBy,
+        errorMessage: message,
+        sizeBytes: BigInt(buffer.length),
+        checksum
+      }
     })
     throw e
   }
@@ -60,22 +89,34 @@ export async function createCloudBackup(triggeredBy: string = 'manual'): Promise
       sizeBytes: BigInt(buffer.length),
       checksum,
       status: 'completed',
-      triggeredBy,
-    },
+      triggeredBy
+    }
   })
 
   // Retention: keep last 30, delete older
   try {
     const keep = 30
-    const old = await prisma.backupLog.findMany({ orderBy: { createdAt: 'desc' }, skip: keep, select: { id: true, storageKey: true } })
+    const old = await prisma.backupLog.findMany({
+      orderBy: { createdAt: 'desc' },
+      skip: keep,
+      select: { id: true, storageKey: true }
+    })
     if (old.length > 0) {
       const { deleteFromR2 } = await import('./storageService')
       for (const o of old) {
-        if (o.storageKey) { try { await deleteFromR2(o.storageKey) } catch { /* ignore */ } }
+        if (o.storageKey) {
+          try {
+            await deleteFromR2(o.storageKey)
+          } catch {
+            /* ignore */
+          }
+        }
         await prisma.backupLog.delete({ where: { id: o.id } })
       }
     }
-  } catch { /* retention is best-effort */ }
+  } catch {
+    /* retention is best-effort */
+  }
 
   return { id: log.id, key, sizeBytes: buffer.length }
 }

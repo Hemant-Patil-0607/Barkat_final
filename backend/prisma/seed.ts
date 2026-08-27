@@ -8,7 +8,12 @@ const PERMISSIONS = [
   { key: 'dashboard:read', displayName: 'View Dashboard', module: 'dashboard', action: 'read' },
   // Projects
   { key: 'projects:read', displayName: 'View Projects', module: 'projects', action: 'read' },
-  { key: 'projects:write', displayName: 'Create/Edit Projects', module: 'projects', action: 'write' },
+  {
+    key: 'projects:write',
+    displayName: 'Create/Edit Projects',
+    module: 'projects',
+    action: 'write'
+  },
   { key: 'projects:delete', displayName: 'Delete Projects', module: 'projects', action: 'delete' },
   // Units
   { key: 'units:read', displayName: 'View Units', module: 'units', action: 'read' },
@@ -41,11 +46,21 @@ const PERMISSIONS = [
   { key: 'backup:read', displayName: 'View Backups', module: 'backup', action: 'read' },
   { key: 'backup:write', displayName: 'Create/Restore Backups', module: 'backup', action: 'write' },
   // Payment config
-  { key: 'payment_config:read', displayName: 'View Payment Config', module: 'payment_config', action: 'read' },
-  { key: 'payment_config:write', displayName: 'Edit Payment Config', module: 'payment_config', action: 'write' },
+  {
+    key: 'payment_config:read',
+    displayName: 'View Payment Config',
+    module: 'payment_config',
+    action: 'read'
+  },
+  {
+    key: 'payment_config:write',
+    displayName: 'Edit Payment Config',
+    module: 'payment_config',
+    action: 'write'
+  },
   // WhatsApp
   { key: 'whatsapp:read', displayName: 'View WhatsApp Logs', module: 'whatsapp', action: 'read' },
-  { key: 'whatsapp:write', displayName: 'Send WhatsApp', module: 'whatsapp', action: 'write' },
+  { key: 'whatsapp:write', displayName: 'Send WhatsApp', module: 'whatsapp', action: 'write' }
 ] as const
 
 const ROLES: Record<string, string[]> = {
@@ -69,7 +84,7 @@ const ROLES: Record<string, string[]> = {
     'settings:read',
     'backup:read',
     'whatsapp:read',
-    'whatsapp:write',
+    'whatsapp:write'
   ],
   accountant: [
     'dashboard:read',
@@ -80,7 +95,7 @@ const ROLES: Record<string, string[]> = {
     'payments:read',
     'payments:write',
     'reports:read',
-    'reports:export',
+    'reports:export'
   ],
   billing_staff: [
     'dashboard:read',
@@ -94,9 +109,17 @@ const ROLES: Record<string, string[]> = {
     'payments:read',
     'payments:write',
     'whatsapp:read',
-    'whatsapp:write',
+    'whatsapp:write'
   ],
-  viewer: ['dashboard:read', 'projects:read', 'units:read', 'billing:read', 'letters:read', 'payments:read', 'reports:read'],
+  viewer: [
+    'dashboard:read',
+    'projects:read',
+    'units:read',
+    'billing:read',
+    'letters:read',
+    'payments:read',
+    'reports:read'
+  ]
 }
 
 const ROLE_DISPLAY: Record<string, string> = {
@@ -105,7 +128,7 @@ const ROLE_DISPLAY: Record<string, string> = {
   manager: 'Manager',
   accountant: 'Accountant',
   billing_staff: 'Billing Staff',
-  viewer: 'Viewer',
+  viewer: 'Viewer'
 }
 
 async function main(): Promise<void> {
@@ -114,7 +137,13 @@ async function main(): Promise<void> {
     await prisma.permission.upsert({
       where: { key: perm.key },
       update: { displayName: perm.displayName, module: perm.module, action: perm.action },
-      create: { key: perm.key, displayName: perm.displayName, description: perm.displayName, module: perm.module, action: perm.action },
+      create: {
+        key: perm.key,
+        displayName: perm.displayName,
+        description: perm.displayName,
+        module: perm.module,
+        action: perm.action
+      }
     })
   }
   console.log(`  ${PERMISSIONS.length} permissions seeded`)
@@ -124,13 +153,18 @@ async function main(): Promise<void> {
     const role = await prisma.role.upsert({
       where: { name: roleName },
       update: { displayName: ROLE_DISPLAY[roleName], isSystem: true },
-      create: { name: roleName, displayName: ROLE_DISPLAY[roleName], description: `${ROLE_DISPLAY[roleName]} role`, isSystem: true },
+      create: {
+        name: roleName,
+        displayName: ROLE_DISPLAY[roleName],
+        description: `${ROLE_DISPLAY[roleName]} role`,
+        isSystem: true
+      }
     })
     // Connect permissions
     const perms = await prisma.permission.findMany({ where: { key: { in: permKeys } } })
     await prisma.role.update({
       where: { id: role.id },
-      data: { permissions: { set: perms.map((p) => ({ id: p.id })) } },
+      data: { permissions: { set: perms.map((p) => ({ id: p.id })) } }
     })
     console.log(`  Role "${roleName}" → ${perms.length} permissions`)
   }
@@ -144,15 +178,15 @@ async function main(): Promise<void> {
       email: 'admin@barkat.local',
       passwordHash,
       name: 'Super Admin',
-      isActive: true,
-    },
+      isActive: true
+    }
   })
   const superAdminRole = await prisma.role.findUnique({ where: { name: 'super_admin' } })
   if (superAdminRole) {
     await prisma.userRole.upsert({
       where: { userId_roleId: { userId: admin.id, roleId: superAdminRole.id } },
       update: {},
-      create: { userId: admin.id, roleId: superAdminRole.id },
+      create: { userId: admin.id, roleId: superAdminRole.id }
     })
   }
   console.log(`  Admin: ${admin.email} / Admin@123`)
