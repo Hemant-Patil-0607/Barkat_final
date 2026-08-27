@@ -1,0 +1,487 @@
+// =============================================================================
+// Barkat Society & Property Management — Prisma Schema
+// PostgreSQL target (Supabase). Financial values use Decimal for precision.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ── Existing Domain Tables (migrated from SQLite) ──────────────────────────
+
+model Project {
+  id                  Int                           @id @default(autoincrement())
+  projectCode         String?                       @unique @map("project_code")
+  name                String
+  location            String?
+  totalUnits          Int?                          @map("total_units")
+  address             String?
+  city                String?
+  state               String?
+  pincode             String?
+  status              String                        @default("Active") // Active | Inactive | Sold | Unsold
+  letterheadPath      String?                       @map("letterhead_path")
+  accountName         String?                       @map("account_name")
+  bankName            String?                       @map("bank_name")
+  accountNo           String?                       @map("account_no")
+  ifscCode            String?                       @map("ifsc_code")
+  branch              String?
+  branchAddress       String?                       @map("branch_address")
+  qrCodePath          String?                       @map("qr_code_path")
+  templateType        String?                       @default("standard") @map("template_type")
+  paymentModes        String?                       @default("Cheque/Cash/Online Transfer") @map("payment_modes")
+  contactEmail        String?                       @map("contact_email")
+  contactPhone        String?                       @map("contact_phone")
+  registrationNo      String?                       @map("registration_no")
+  importProfileKey    String?                       @map("import_profile_key")
+  createdAt           DateTime                      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Relations
+  units               Unit[]
+  sectorConfigs       ProjectSectorPaymentConfig[]
+  addonTemplates      ProjectAddonTemplate[]
+  chargesConfig       ProjectChargesConfig?
+  maintenanceRates    MaintenanceRate[]
+  maintenanceLetters  MaintenanceLetter[]
+  payments            Payment[]
+  excelImportLogs     ExcelImportLog[]
+  userAccess          UserProjectAccess[]
+
+  @@map("projects")
+}
+
+model Unit {
+  id                Int                 @id @default(autoincrement())
+  projectId         Int                 @map("project_id")
+  unitNumber        String              @map("unit_number")
+  sectorCode        String?             @map("sector_code")
+  unitType          String              @default("Bungalow") @map("unit_type") // Bungalow | Plot | Garden
+  areaSqft          Decimal             @map("area_sqft") @db.Decimal(12, 2)
+  ownerName         String              @map("owner_name")
+  contactNumber     String?             @map("contact_number")
+  email             String?
+  billingAddress    String?             @map("billing_address")
+  residentAddress   String?             @map("resident_address")
+  penalty           Decimal             @default(0) @db.Decimal(12, 2)
+  penaltyPercentage Decimal?            @map("penalty_percentage") @db.Decimal(5, 2)
+  status            String              @default("Sold") @map("status") // Sold | Unsold | Vacant
+  createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  project             Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  maintenanceLetters  MaintenanceLetter[]
+  payments            Payment[]
+
+  @@unique([projectId, unitNumber])
+  @@index([projectId])
+  @@map("units")
+}
+
+model ProjectSectorPaymentConfig {
+  id              Int      @id @default(autoincrement())
+  projectId       Int      @map("project_id")
+  sectorCode      String   @map("sector_code")
+  accountName     String?  @map("account_name")
+  bankName        String?  @map("bank_name")
+  accountNo       String?  @map("account_no")
+  ifscCode        String?  @map("ifsc_code")
+  branch          String?
+  qrCodePath      String?  @map("qr_code_path")
+  letterheadPath  String?  @map("letterhead_path")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, sectorCode])
+  @@map("project_sector_payment_configs")
+}
+
+model ProjectAddonTemplate {
+  id        Int      @id @default(autoincrement())
+  projectId Int      @map("project_id")
+  addonName String   @map("addon_name")
+  addonType String   @map("addon_type") // fixed | rate_per_sqft
+  amount    Decimal  @db.Decimal(12, 2)
+  isEnabled Boolean  @default(true) @map("is_enabled")
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("project_addon_templates")
+}
+
+model ProjectChargesConfig {
+  id                               Int      @id @default(autoincrement())
+  projectId                        Int      @unique @map("project_id")
+  naTaxRatePerSqft                 Decimal  @default(0) @map("na_tax_rate_per_sqft") @db.Decimal(10, 4)
+  solarContribution                Decimal  @default(0) @map("solar_contribution") @db.Decimal(12, 2)
+  cableCharges                     Decimal  @default(0) @map("cable_charges") @db.Decimal(12, 2)
+  penaltyPercentage                Decimal  @default(0) @map("penalty_percentage") @db.Decimal(5, 2)
+  penaltyLabel                     String   @default("Penalty") @map("penalty_label")
+  earlyPaymentDiscountPercentage   Decimal  @default(0) @map("early_payment_discount_percentage") @db.Decimal(5, 2)
+  createdAt                        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("project_charges_config")
+}
+
+model MaintenanceRate {
+  id                Int      @id @default(autoincrement())
+  projectId         Int      @map("project_id")
+  financialYear     String   @map("financial_year")
+  unitType          String   @default("Bungalow") @map("unit_type") // Bungalow | Plot | Garden | All
+  ratePerSqft       Decimal  @map("rate_per_sqft") @db.Decimal(10, 4)
+  gstPercent        Decimal  @default(0) @map("gst_percent") @db.Decimal(5, 2)
+  penaltyPercentage Decimal? @map("penalty_percentage") @db.Decimal(5, 2)
+  billingFrequency  String   @default("YEARLY") @map("billing_frequency")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  project Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  slabs   MaintenanceSlab[]
+
+  @@index([projectId, financialYear])
+  @@map("maintenance_rates")
+}
+
+model MaintenanceSlab {
+  id                Int      @id @default(autoincrement())
+  rateId            Int      @map("rate_id")
+  dueDate           DateTime @map("due_date") @db.Date
+  discountPercentage Decimal @default(0) @map("discount_percentage") @db.Decimal(5, 2)
+  isEarlyPayment    Boolean  @default(false) @map("is_early_payment")
+
+  rate MaintenanceRate @relation(fields: [rateId], references: [id], onDelete: Cascade)
+
+  @@map("maintenance_slabs")
+}
+
+model MaintenanceLetter {
+  id                          Int       @id @default(autoincrement())
+  projectId                   Int       @map("project_id")
+  unitId                      Int       @map("unit_id")
+  financialYear               String    @map("financial_year")
+  baseAmount                  Decimal   @map("base_amount") @db.Decimal(12, 2)
+  arrears                     Decimal   @default(0) @db.Decimal(12, 2)
+  snapshotRatePerSqft         Decimal   @default(0) @map("snapshot_rate_per_sqft") @db.Decimal(10, 4)
+  snapshotGstPercent          Decimal   @default(0) @map("snapshot_gst_percent") @db.Decimal(5, 2)
+  snapshotPenaltyPercentage   Decimal   @default(0) @map("snapshot_penalty_percentage") @db.Decimal(5, 2)
+  snapshotDiscountPercentage  Decimal   @default(0) @map("snapshot_discount_percentage") @db.Decimal(5, 2)
+  discountAmount              Decimal   @default(0) @map("discount_amount") @db.Decimal(12, 2)
+  finalAmount                 Decimal   @map("final_amount") @db.Decimal(12, 2)
+  isPaid                      Boolean   @default(false) @map("is_paid")
+  isSent                      Boolean   @default(false) @map("is_sent")
+  dueDate                     DateTime? @map("due_date") @db.Date
+  snapshotAccountName         String?   @map("snapshot_account_name")
+  snapshotBankName            String?   @map("snapshot_bank_name")
+  snapshotAccountNo           String?   @map("snapshot_account_no")
+  snapshotIfscCode            String?   @map("snapshot_ifsc_code")
+  snapshotBranch              String?   @map("snapshot_branch")
+  snapshotBranchAddress       String?   @map("snapshot_branch_address")
+  snapshotQrCodePath          String?   @map("snapshot_qr_code_path")
+  snapshotUsesSectorConfig    Boolean   @default(false) @map("snapshot_uses_sector_config")
+  status                      String    @default("Generated") // Generated | Modified | Pending | Paid
+  pdfPath                     String?   @map("pdf_path")
+  generatedDate               DateTime  @default(now()) @map("generated_date") @db.Timestamptz(6)
+  // Cloud storage reference (Phase 2)
+  pdfStorageKey               String?   @map("pdf_storage_key")
+  pdfStorageUrl               String?   @map("pdf_storage_url")
+
+  project Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  unit    Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  addOns  AddOn[]
+  payments Payment[]
+
+  @@unique([unitId, financialYear])
+  @@index([projectId])
+  @@index([unitId])
+  @@index([financialYear])
+  @@map("maintenance_letters")
+}
+
+model AddOn {
+  id          Int     @id @default(autoincrement())
+  letterId    Int     @map("letter_id")
+  addonName   String  @map("addon_name")
+  addonAmount Decimal @map("addon_amount") @db.Decimal(12, 2)
+  remarks     String?
+
+  letter MaintenanceLetter @relation(fields: [letterId], references: [id], onDelete: Cascade)
+
+  @@map("add_ons")
+}
+
+model Payment {
+  id               Int       @id @default(autoincrement())
+  projectId        Int       @map("project_id")
+  unitId           Int       @map("unit_id")
+  letterId         Int?      @map("letter_id")
+  paymentDate      DateTime  @map("payment_date") @db.Date
+  paymentAmount    Decimal   @map("payment_amount") @db.Decimal(12, 2)
+  financialYear    String    @map("financial_year")
+  paymentMode      String    @map("payment_mode") // Cash | Cheque | UPI | Transfer
+  referenceNumber  String?   @map("reference_number")
+  chequeNumber     String?   @map("cheque_number")
+  remarks          String?
+  paymentStatus    String    @default("Received") @map("payment_status") // Received | Pending
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Phase 2: Online payment fields
+  gateway              String?   @map("gateway") // razorpay | phonepe | manual
+  gatewayOrderId       String?   @map("gateway_order_id")
+  gatewayPaymentId     String?   @map("gateway_payment_id")
+  gatewayReference     String?   @map("gateway_reference")
+  gatewaySignature     String?   @map("gateway_signature")
+  currency             String    @default("INR")
+  gatewayStatus        String?   @map("gateway_status") // created | authorized | captured | failed | refunded
+  paidAt               DateTime? @map("paid_at") @db.Timestamptz(6)
+  failureReason        String?   @map("failure_reason")
+  idempotencyKey       String?   @unique @map("idempotency_key")
+  webhookReceivedAt    DateTime? @map("webhook_received_at") @db.Timestamptz(6)
+  webhookPayload       Json?     @map("webhook_payload")
+
+  project Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  unit    Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  letter  MaintenanceLetter? @relation(fields: [letterId], references: [id], onDelete: Cascade)
+  receipt Receipt?
+  whatsappLogs WhatsAppLog[]
+
+  @@index([projectId])
+  @@index([unitId])
+  @@index([letterId])
+  @@index([gatewayOrderId])
+  @@index([gatewayPaymentId])
+  @@map("payments")
+}
+
+model Receipt {
+  id                      Int      @id @default(autoincrement())
+  paymentId               Int      @unique @map("payment_id")
+  receiptNumber           String   @unique @map("receipt_number")
+  receiptDate             DateTime @map("receipt_date") @db.Date
+  snapshotLetterId        Int?     @map("snapshot_letter_id")
+  snapshotFinancialYear   String?  @map("snapshot_financial_year")
+  snapshotBaseAmount      Decimal  @default(0) @map("snapshot_base_amount") @db.Decimal(12, 2)
+  snapshotArrears         Decimal  @default(0) @map("snapshot_arrears") @db.Decimal(12, 2)
+  snapshotDiscountAmount  Decimal  @default(0) @map("snapshot_discount_amount") @db.Decimal(12, 2)
+  snapshotLetterTotal     Decimal  @default(0) @map("snapshot_letter_total") @db.Decimal(12, 2)
+  snapshotAddonsJson      String?  @map("snapshot_addons_json") @db.Text
+  // Cloud storage reference (Phase 2)
+  pdfStorageKey           String?  @map("pdf_storage_key")
+  pdfStorageUrl           String?  @map("pdf_storage_url")
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@map("receipts")
+}
+
+model ExcelImportLog {
+  id        Int      @id @default(autoincrement())
+  projectId Int?     @map("project_id")
+  fileName  String?  @map("file_name")
+  importDate DateTime @default(now()) @map("import_date") @db.Timestamptz(6)
+  status    String?
+  remarks   String?
+
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@map("excel_import_log")
+}
+
+model Setting {
+  key   String @id
+  value String?
+
+  @@map("settings")
+}
+
+// ── Phase 2: Auth & Multi-User ─────────────────────────────────────────────
+
+model User {
+  id                String    @id @default(cuid())
+  email             String    @unique
+  passwordHash      String    @map("password_hash")
+  name              String
+  phone             String?
+  isActive          Boolean   @default(true) @map("is_active")
+  emailVerifiedAt   DateTime? @map("email_verified_at") @db.Timestamptz(6)
+  lastLoginAt       DateTime? @map("last_login_at") @db.Timestamptz(6)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  roles             UserRole[]
+  projectAccess     UserProjectAccess[]
+  sessions          Session[]
+  auditLogs         AuditLog[]
+  whatsappLogs      WhatsAppLog[]
+
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  name        String   @unique // super_admin | administrator | manager | accountant | billing_staff | viewer
+  displayName String   @map("display_name")
+  description String?
+  isSystem    Boolean  @default(false) @map("is_system")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  permissions Permission[] @relation("RolePermissions")
+  users       UserRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String @id @default(cuid())
+  key         String @unique // e.g. projects:read, billing:write, payments:delete
+  displayName String @map("display_name")
+  description String?
+  module      String // dashboard | projects | units | billing | payments | reports | users | settings | backup | whatsapp
+  action      String // read | write | delete | export
+
+  roles Role[] @relation("RolePermissions")
+
+  @@map("permissions")
+}
+
+model UserRole {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  roleId    String   @map("role_id")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+  @@map("user_roles")
+}
+
+model UserProjectAccess {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  projectId Int      @map("project_id")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, projectId])
+  @@map("user_project_access")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  userId       String   @map("user_id")
+  token        String   @unique // hashed refresh token
+  expiresAt    DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?  @map("user_id")
+  action    String   // login | logout | create | update | delete | payment | webhook
+  entity    String?  // project | unit | letter | payment | user
+  entityId  String?  @map("entity_id")
+  projectId Int?     @map("project_id")
+  details   Json?
+  ipAddress String?  @map("ip_address")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([projectId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ── Phase 2: Payment Links ─────────────────────────────────────────────────
+
+model PaymentLink {
+  id              String    @id @default(cuid())
+  projectId       Int       @map("project_id")
+  unitId          Int       @map("unit_id")
+  letterId        Int       @map("letter_id")
+  token           String    @unique // secure random token for URL
+  amount          Decimal   @db.Decimal(12, 2) // snapshot — recalculated on open
+  currency        String    @default("INR")
+  status          String    @default("active") // active | paid | expired | cancelled
+  expiresAt       DateTime? @map("expires_at") @db.Timestamptz(6)
+  paidAt          DateTime? @map("paid_at") @db.Timestamptz(6)
+  gatewayOrderId  String?   @map("gateway_order_id")
+  createdById     String?   @map("created_by_id")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([projectId])
+  @@index([unitId])
+  @@index([letterId])
+  @@index([token])
+  @@map("payment_links")
+}
+
+// ── Phase 2: WhatsApp ──────────────────────────────────────────────────────
+
+model WhatsAppLog {
+  id              String    @id @default(cuid())
+  projectId       Int?      @map("project_id")
+  unitId          Int?      @map("unit_id")
+  paymentId       Int?      @map("payment_id")
+  userId          String?   @map("user_id")
+  recipientPhone  String    @map("recipient_phone")
+  templateName    String?   @map("template_name")
+  messageType     String    @map("message_type") // maintenance_letter | payment_link | receipt
+  wamId           String?   @map("wam_id") // WhatsApp message ID
+  status          String    @default("pending") @map("status") // pending | sent | delivered | read | failed
+  failureReason   String?   @map("failure_reason")
+  storageKey      String?   @map("storage_key") // R2 key for PDF attachment
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  payment Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@index([projectId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("whatsapp_logs")
+}
+
+// ── Phase 2: Backup ────────────────────────────────────────────────────────
+
+model BackupLog {
+  id            String    @id @default(cuid())
+  fileName      String    @map("file_name")
+  storageKey    String?   @map("storage_key")
+  storageUrl    String?   @map("storage_url")
+  sizeBytes     BigInt?   @map("size_bytes")
+  checksum      String?
+  status        String    @default("completed") // completed | failed | in_progress
+  triggeredBy   String?   @map("triggered_by") // auto | manual | user_id
+  errorMessage  String?   @map("error_message") @db.Text
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  verifiedAt    DateTime? @map("verified_at") @db.Timestamptz(6)
+
+  @@index([createdAt])
+  @@map("backup_logs")
+}
