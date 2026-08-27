@@ -17,6 +17,7 @@ import settingRoutes from './routes/settings'
 import paymentLinkRoutes from './routes/paymentLinks'
 import webhookRoutes from './routes/webhooks'
 import whatsappRoutes from './routes/whatsapp'
+import backupRoutes from './routes/backup'
 
 const app = express()
 
@@ -69,6 +70,7 @@ app.use('/api/payment-links', paymentLinkRoutes)
 app.use('/api/whatsapp', whatsappRoutes)
 app.use('/api/reports', reportRoutes)
 app.use('/api/settings', settingRoutes)
+app.use('/api/backups', backupRoutes)
 
 // 404 + error handler
 app.use(notFound)
