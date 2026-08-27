@@ -44,7 +44,7 @@ class RazorpayGateway implements PaymentGateway {
 
   async createOrder(params: { amount: number; currency: string; receipt: string; notes?: Record<string, string> }): Promise<GatewayOrder> {
     if (!this.isConfigured) {
-      // Mock order for development without keys — allows end-to-end testing
+      if (process.env.NODE_ENV === 'production') throw new Error('Razorpay not configured — set RAZORPAY_KEY_ID/RAZORPAY_KEY_SECRET')
       const mockId = `order_mock_${Date.now()}`
       return { gateway: this.name, gatewayOrderId: mockId, amount: params.amount, currency: params.currency, receipt: params.receipt, status: 'created' }
     }
@@ -71,6 +71,7 @@ class RazorpayGateway implements PaymentGateway {
   verifySignature(params: { orderId: string; paymentId: string; signature: string }): boolean {
     if (!this.keySecret) return false
     const expected = crypto.createHmac('sha256', this.keySecret).update(`${params.orderId}|${params.paymentId}`).digest('hex')
+    if (expected.length !== params.signature.length) return false
     return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(params.signature))
   }
 

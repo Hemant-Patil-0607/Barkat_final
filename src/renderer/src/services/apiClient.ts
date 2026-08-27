@@ -113,21 +113,28 @@ async function httpFetch<T>(path: string, options: RequestInit = {}): Promise<T>
   return res.json() as Promise<T>
 }
 
+let refreshPromise: Promise<boolean> | null = null
 async function tryRefresh(): Promise<boolean> {
-  const baseUrl = getApiBaseUrl()
-  const refreshToken = getRefreshToken()
-  if (!baseUrl || !refreshToken) return false
-  try {
-    const res = await fetch(`${baseUrl}/api/auth/refresh`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken }),
-    })
-    if (!res.ok) { clearTokens(); return false }
-    const data = await res.json() as { accessToken: string; refreshToken: string }
-    storeTokens(data.accessToken, data.refreshToken)
-    return true
-  } catch { clearTokens(); return false }
+  if (refreshPromise) return refreshPromise
+  refreshPromise = (async () => {
+    const baseUrl = getApiBaseUrl()
+    const refreshToken = getRefreshToken()
+    if (!baseUrl || !refreshToken) return false
+    try {
+      const res = await fetch(`${baseUrl}/api/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken }),
+      })
+      if (!res.ok) { clearTokens(); return false }
+      const data = await res.json() as { accessToken: string; refreshToken: string }
+      storeTokens(data.accessToken, data.refreshToken)
+      return true
+    } catch { clearTokens(); return false }
+  })()
+  const result = await refreshPromise
+  refreshPromise = null
+  return result
 }
 
 // ---------------------------------------------------------------------------

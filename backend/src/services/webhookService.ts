@@ -25,10 +25,9 @@ interface RazorpayWebhookPayload {
 
 export async function handleRazorpayWebhook(rawBody: string, signature: string): Promise<{ processed: boolean; message: string }> {
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET ?? ''
-  if (secret) {
-    const valid = razorpayGateway.verifyWebhookSignature(rawBody, signature, secret)
-    if (!valid) return { processed: false, message: 'Invalid webhook signature' }
-  }
+  if (!secret) return { processed: false, message: 'RAZORPAY_WEBHOOK_SECRET not configured — rejecting webhook' }
+  const valid = razorpayGateway.verifyWebhookSignature(rawBody, signature, secret)
+  if (!valid) return { processed: false, message: 'Invalid webhook signature' }
 
   const body = JSON.parse(rawBody) as RazorpayWebhookPayload & Record<string, unknown>
   const event = body.event as string ?? 'unknown'
@@ -73,16 +72,26 @@ export async function handleRazorpayWebhook(rawBody: string, signature: string):
   const expectedPaise = normalizeMoney(currentPayable * 100)
   const webhookPaise = paymentEntity ? Number(paymentEntity.amount) : 0
 
-  // Allow small tolerance (discount may have changed between order and webhook — use recalculated)
-  // For now, we log mismatch but still process if link was active at order time
-  if (webhookPaise && Math.abs(webhookPaise - expectedPaise) > 100) { // > ₹1 tolerance
+  if (webhookPaise && webhookPaise < expectedPaise - 100) {
     await prisma.auditLog.create({
       data: {
         action: 'webhook',
         entity: 'payment',
         entityId: link.id,
         projectId: link.projectId,
-        details: { event, gatewayOrderId, expectedPaise, webhookPaise, warning: 'Amount mismatch' } as never,
+        details: { event, gatewayOrderId, expectedPaise, webhookPaise, error: 'Underpayment rejected' } as never,
+      },
+    })
+    return { processed: false, message: `Underpayment: expected ${expectedPaise} paise, got ${webhookPaise}` }
+  }
+  if (webhookPaise && Math.abs(webhookPaise - expectedPaise) > 100) {
+    await prisma.auditLog.create({
+      data: {
+        action: 'webhook',
+        entity: 'payment',
+        entityId: link.id,
+        projectId: link.projectId,
+        details: { event, gatewayOrderId, expectedPaise, webhookPaise, warning: 'Amount mismatch (overpayment tolerated)' } as never,
       },
     })
   }

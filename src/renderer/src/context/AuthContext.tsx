@@ -38,9 +38,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const u = (res as { user: AuthUser }).user
       setUser(u)
       storeUser(u)
-    } catch {
-      clearTokens()
-      setUser(null)
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : ''
+      if (/401|Unauthorized|Invalid.*token|expired/i.test(msg)) {
+        clearTokens()
+        setUser(null)
+      }
     } finally {
       setIsLoading(false)
     }

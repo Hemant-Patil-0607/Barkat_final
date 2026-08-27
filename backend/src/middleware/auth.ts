@@ -28,13 +28,13 @@ function getSecret(): string {
 
 export function signAccessToken(userId: string): string {
   return jwt.sign({ sub: userId, type: 'access' }, getSecret(), {
-    expiresIn: (process.env.JWT_EXPIRES_IN as string) ?? '7d',
+    expiresIn: (process.env.JWT_EXPIRES_IN as string) ?? '15m',
   } as jwt.SignOptions)
 }
 
 export function signRefreshToken(userId: string, sessionId: string): string {
   return jwt.sign({ sub: userId, sid: sessionId, type: 'refresh' }, getSecret(), {
-    expiresIn: (process.env.JWT_REFRESH_EXPIRES_IN as string) ?? '30d',
+    expiresIn: (process.env.JWT_REFRESH_EXPIRES_IN as string) ?? '7d',
   } as jwt.SignOptions)
 }
 

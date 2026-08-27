@@ -11,7 +11,7 @@ export async function createCloudBackup(triggeredBy: string = 'manual'): Promise
   const startedAt = new Date()
 
   // Export critical tables as JSON (portable, no pg_dump dependency)
-  const tables = ['projects', 'units', 'maintenance_letters', 'payments', 'receipts', 'maintenance_rates'] as const
+  const tables = ['projects', 'units', 'project_sector_payment_configs', 'project_addon_templates', 'project_charges_config', 'maintenance_rates', 'maintenance_slabs', 'maintenance_letters', 'add_ons', 'payments', 'receipts', 'excel_import_log', 'settings', 'payment_links', 'whatsapp_logs'] as const
   const dump: Record<string, unknown> = { _meta: { createdAt: startedAt.toISOString(), version: '1.0' } }
 
   for (const t of tables) {

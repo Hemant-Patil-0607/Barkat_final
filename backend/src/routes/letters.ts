@@ -43,7 +43,7 @@ router.post('/addons', requirePermission('letters:write'), async (req, res, next
 })
 
 router.delete('/addons/:id', requirePermission('letters:write'), async (req, res, next) => {
-  try { await letterService.deleteAddOn(Number(req.params.id)); res.json({ success: true }) } catch (e) { next(e) }
+  try { await letterService.deleteAddOn(Number(req.params.id), req.user!.projectIds); res.json({ success: true }) } catch (e) { next(e) }
 })
 
 export default router

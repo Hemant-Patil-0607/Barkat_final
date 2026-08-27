@@ -4,6 +4,23 @@ import { requirePermission } from '../middleware/rbac'
 import * as whatsappService from '../services/whatsappService'
 import { prisma } from '../db/prisma'
 
+const publicRouter = Router()
+
+// Meta status webhook — public, no auth
+publicRouter.post('/webhook', async (req, res) => {
+  try { await whatsappService.handleStatusWebhook(req.body as Record<string, unknown>); res.sendStatus(200) } catch { res.sendStatus(200) }
+})
+
+publicRouter.get('/webhook', (req, res) => {
+  const mode = req.query['hub.mode'] as string
+  const token = req.query['hub.verify_token'] as string
+  const challenge = req.query['hub.challenge'] as string
+  const verifyToken = process.env.WHATSAPP_VERIFY_TOKEN
+  if (!verifyToken) return res.status(500).send('WHATSAPP_VERIFY_TOKEN not configured')
+  if (mode === 'subscribe' && token === verifyToken) return res.status(200).send(challenge)
+  return res.sendStatus(403)
+})
+
 const router = Router()
 router.use(authenticate)
 
@@ -67,19 +84,5 @@ router.get('/logs', requirePermission('whatsapp:read'), async (req, res, next) =
   } catch (e) { next(e) }
 })
 
-// Meta status webhook (public — verified via query param)
-router.post('/webhook', async (req, res) => {
-  try { await whatsappService.handleStatusWebhook(req.body as Record<string, unknown>); res.sendStatus(200) } catch { res.sendStatus(200) }
-})
-
-router.get('/webhook', (req, res) => {
-  // Meta verification handshake
-  const mode = req.query['hub.mode'] as string
-  const token = req.query['hub.verify_token'] as string
-  const challenge = req.query['hub.challenge'] as string
-  const verifyToken = process.env.WHATSAPP_VERIFY_TOKEN ?? 'barkat_verify'
-  if (mode === 'subscribe' && token === verifyToken) return res.status(200).send(challenge)
-  return res.sendStatus(403)
-})
-
+export { publicRouter as whatsappPublicRouter }
 export default router

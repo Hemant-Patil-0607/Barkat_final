@@ -16,7 +16,7 @@ import reportRoutes from './routes/reports'
 import settingRoutes from './routes/settings'
 import paymentLinkRoutes from './routes/paymentLinks'
 import webhookRoutes from './routes/webhooks'
-import whatsappRoutes from './routes/whatsapp'
+import whatsappRoutes, { whatsappPublicRouter } from './routes/whatsapp'
 import backupRoutes from './routes/backup'
 
 const app = express()
@@ -33,7 +33,18 @@ app.use(
   }),
 )
 
-// Rate limiting
+// Stricter rate limiting for auth
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many login attempts, try again later', code: 'RATE_LIMITED' },
+})
+app.use('/api/auth/login', authLimiter)
+app.use('/api/auth/refresh', authLimiter)
+
+// General rate limiting
 app.use(
   rateLimit({
     windowMs: Number(process.env.RATE_LIMIT_WINDOW_MS ?? 15 * 60 * 1000),
@@ -43,8 +54,9 @@ app.use(
   }),
 )
 
-// Webhooks need raw body — mount before json parser
+// Public webhooks (no auth) — mount before json parser and before rate-limit
 app.use('/api/webhooks', webhookRoutes)
+app.use('/api/whatsapp', whatsappPublicRouter)
 
 app.use(express.json({ limit: '10mb' }))
 app.use(express.urlencoded({ extended: true }))

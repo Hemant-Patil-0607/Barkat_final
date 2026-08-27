@@ -241,9 +241,10 @@ export async function addLetterAddOn(data: { unit_id?: number; unitId?: number; 
   return addon
 }
 
-export async function deleteAddOn(id: number) {
-  const addon = await prisma.addOn.findUnique({ where: { id } })
+export async function deleteAddOn(id: number, projectIds?: number[] | null) {
+  const addon = await prisma.addOn.findUnique({ where: { id }, include: { letter: { select: { projectId: true } } } })
   if (!addon) throw new AppError(404, 'Add-on not found', 'NOT_FOUND')
+  if (projectIds && !projectIds.includes((addon as unknown as { letter: { projectId: number } }).letter.projectId)) throw new AppError(403, 'Access denied', 'FORBIDDEN')
   await prisma.addOn.delete({ where: { id } })
   await recalcLetterTotals(addon.letterId)
 }
