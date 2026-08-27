@@ -1,0 +1,69 @@
+import { Router } from 'express'
+import { authenticate } from '../middleware/auth'
+import { requirePermission } from '../middleware/rbac'
+import * as projectService from '../services/projectService'
+
+const router = Router()
+router.use(authenticate)
+
+router.get('/', requirePermission('projects:read'), async (req, res, next) => {
+  try { res.json(await projectService.listProjects(req.user!.projectIds)) } catch (e) { next(e) }
+})
+
+router.get('/:id', requirePermission('projects:read'), async (req, res, next) => {
+  try { res.json(await projectService.getProjectById(Number(req.params.id), req.user!.projectIds)) } catch (e) { next(e) }
+})
+
+router.post('/', requirePermission('projects:write'), async (req, res, next) => {
+  try { res.status(201).json(await projectService.createProject(req.body)) } catch (e) { next(e) }
+})
+
+router.patch('/:id', requirePermission('projects:write'), async (req, res, next) => {
+  try {
+    const id = Number(req.params.id)
+    if (req.user!.projectIds && !req.user!.projectIds.includes(id)) return res.status(403).json({ error: 'Access denied', code: 'FORBIDDEN' })
+    res.json(await projectService.updateProject(id, req.body))
+  } catch (e) { next(e) }
+})
+
+router.delete('/:id', requirePermission('projects:delete'), async (req, res, next) => {
+  try {
+    const id = Number(req.params.id)
+    if (req.user!.projectIds && !req.user!.projectIds.includes(id)) return res.status(403).json({ error: 'Access denied', code: 'FORBIDDEN' })
+    await projectService.deleteProject(id)
+    res.json({ success: true })
+  } catch (e) { next(e) }
+})
+
+// Sector configs
+router.get('/:id/sector-configs', requirePermission('projects:read'), async (req, res, next) => {
+  try { res.json(await projectService.getSectorConfigs(Number(req.params.id))) } catch (e) { next(e) }
+})
+
+router.put('/:id/sector-configs', requirePermission('projects:write'), async (req, res, next) => {
+  try {
+    const id = Number(req.params.id)
+    if (req.user!.projectIds && !req.user!.projectIds.includes(id)) return res.status(403).json({ error: 'Access denied', code: 'FORBIDDEN' })
+    await projectService.saveSectorConfigs(id, req.body.configs ?? req.body)
+    res.json({ success: true })
+  } catch (e) { next(e) }
+})
+
+// Charges config
+router.get('/:id/charges-config', requirePermission('projects:read'), async (req, res, next) => {
+  try { res.json(await projectService.getChargesConfig(Number(req.params.id))) } catch (e) { next(e) }
+})
+
+router.put('/:id/charges-config', requirePermission('projects:write'), async (req, res, next) => {
+  try {
+    if (req.user!.projectIds && !req.user!.projectIds.includes(Number(req.params.id))) return res.status(403).json({ error: 'Access denied', code: 'FORBIDDEN' })
+    res.json(await projectService.saveChargesConfig({ ...req.body, projectId: Number(req.params.id) }))
+  } catch (e) { next(e) }
+})
+
+// Dashboard stats
+router.get('/stats/dashboard', requirePermission('dashboard:read'), async (req, res, next) => {
+  try { res.json(await projectService.getDashboardStats(req.user!.projectIds)) } catch (e) { next(e) }
+})
+
+export default router
