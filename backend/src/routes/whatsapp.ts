@@ -1,0 +1,85 @@
+import { Router } from 'express'
+import { authenticate } from '../middleware/auth'
+import { requirePermission } from '../middleware/rbac'
+import * as whatsappService from '../services/whatsappService'
+import { prisma } from '../db/prisma'
+
+const router = Router()
+router.use(authenticate)
+
+// Send maintenance letter via WhatsApp
+router.post('/letter', requirePermission('whatsapp:write'), async (req, res, next) => {
+  try {
+    const { projectId, unitId, letterId, recipientPhone, pdfUrl } = req.body
+    if (!projectId || !letterId || !recipientPhone) return res.status(400).json({ error: 'projectId, letterId, recipientPhone required', code: 'VALIDATION_ERROR' })
+    const pdf = pdfUrl ?? `https://storage.barkat.local/letters/${letterId}.pdf` // fallback — real URL from R2 (Phase 2F)
+    const result = await whatsappService.sendMaintenanceLetter({ projectId: Number(projectId), unitId: unitId ? Number(unitId) : letterId, letterId: Number(letterId), recipientPhone: String(recipientPhone), pdfUrl: String(pdf), userId: req.user!.id })
+    res.json(result)
+  } catch (e) { next(e) }
+})
+
+// Send payment link via WhatsApp
+router.post('/payment-link', requirePermission('whatsapp:write'), async (req, res, next) => {
+  try {
+    const { projectId, unitId, letterId, recipientPhone, paymentUrl, amount, dueDate } = req.body
+    if (!projectId || !recipientPhone || !paymentUrl) return res.status(400).json({ error: 'projectId, recipientPhone, paymentUrl required', code: 'VALIDATION_ERROR' })
+    const result = await whatsappService.sendPaymentLink({
+      projectId: Number(projectId),
+      unitId: Number(unitId ?? letterId ?? 0),
+      letterId: Number(letterId ?? 0),
+      recipientPhone: String(recipientPhone),
+      paymentUrl: String(paymentUrl),
+      amount: Number(amount ?? 0),
+      dueDate: dueDate ? String(dueDate) : undefined,
+      userId: req.user!.id,
+    })
+    res.json(result)
+  } catch (e) { next(e) }
+})
+
+// Send receipt via WhatsApp
+router.post('/receipt', requirePermission('whatsapp:write'), async (req, res, next) => {
+  try {
+    const { projectId, unitId, paymentId, recipientPhone, pdfUrl, receiptNumber } = req.body
+    if (!projectId || !paymentId || !recipientPhone) return res.status(400).json({ error: 'projectId, paymentId, recipientPhone required', code: 'VALIDATION_ERROR' })
+    const result = await whatsappService.sendReceipt({
+      projectId: Number(projectId),
+      unitId: Number(unitId ?? 0),
+      paymentId: Number(paymentId),
+      recipientPhone: String(recipientPhone),
+      pdfUrl: String(pdfUrl ?? ''),
+      receiptNumber: String(receiptNumber ?? paymentId),
+      userId: req.user!.id,
+    })
+    res.json(result)
+  } catch (e) { next(e) }
+})
+
+// List logs
+router.get('/logs', requirePermission('whatsapp:read'), async (req, res, next) => {
+  try {
+    const projectId = req.query.projectId ? Number(req.query.projectId) : undefined
+    const where: Record<string, unknown> = {}
+    if (projectId) where.projectId = projectId
+    else if (req.user!.projectIds) where.projectId = { in: req.user!.projectIds }
+    const logs = await prisma.whatsAppLog.findMany({ where: where as never, orderBy: { createdAt: 'desc' }, take: 100 })
+    res.json(logs)
+  } catch (e) { next(e) }
+})
+
+// Meta status webhook (public — verified via query param)
+router.post('/webhook', async (req, res) => {
+  try { await whatsappService.handleStatusWebhook(req.body as Record<string, unknown>); res.sendStatus(200) } catch { res.sendStatus(200) }
+})
+
+router.get('/webhook', (req, res) => {
+  // Meta verification handshake
+  const mode = req.query['hub.mode'] as string
+  const token = req.query['hub.verify_token'] as string
+  const challenge = req.query['hub.challenge'] as string
+  const verifyToken = process.env.WHATSAPP_VERIFY_TOKEN ?? 'barkat_verify'
+  if (mode === 'subscribe' && token === verifyToken) return res.status(200).send(challenge)
+  return res.sendStatus(403)
+})
+
+export default router

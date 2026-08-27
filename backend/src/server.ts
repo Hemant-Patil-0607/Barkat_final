@@ -14,6 +14,9 @@ import rateRoutes from './routes/rates'
 import paymentRoutes from './routes/payments'
 import reportRoutes from './routes/reports'
 import settingRoutes from './routes/settings'
+import paymentLinkRoutes from './routes/paymentLinks'
+import webhookRoutes from './routes/webhooks'
+import whatsappRoutes from './routes/whatsapp'
 
 const app = express()
 
@@ -39,6 +42,9 @@ app.use(
   }),
 )
 
+// Webhooks need raw body — mount before json parser
+app.use('/api/webhooks', webhookRoutes)
+
 app.use(express.json({ limit: '10mb' }))
 app.use(express.urlencoded({ extended: true }))
 
@@ -59,6 +65,8 @@ app.use('/api/units', unitRoutes)
 app.use('/api/letters', letterRoutes)
 app.use('/api/rates', rateRoutes)
 app.use('/api/payments', paymentRoutes)
+app.use('/api/payment-links', paymentLinkRoutes)
+app.use('/api/whatsapp', whatsappRoutes)
 app.use('/api/reports', reportRoutes)
 app.use('/api/settings', settingRoutes)
 
