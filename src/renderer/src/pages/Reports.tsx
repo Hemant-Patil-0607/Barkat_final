@@ -687,11 +687,24 @@ const Reports: React.FC = () => {
             columns={columns as TableProps<PivotData>['columns']}
             dataSource={pivotData}
             loading={loading}
+            rowKey={(record) => `${record.project_id}-${record.unit_id}`}
             pagination={{ 
               pageSize: pageSize,
               showSizeChanger: true,
               pageSizeOptions: [10, 20, 50, 100],
-              onShowSizeChange: (_, size) => setPageSize(size)
+              onShowSizeChange: (_, size) => setPageSize(size),
+              showTotal: (total, range) => `${range[0]}–${range[1]} of ${total} units`
+            }}
+            locale={{
+              emptyText: (
+                <div style={{ padding: '40px 20px', textAlign: 'center' }}>
+                  <BarChartOutlined style={{ fontSize: 48, color: '#d9d9d9', marginBottom: 16 }} />
+                  <div style={{ fontSize: 16, color: '#555', marginBottom: 8 }}>No report data yet</div>
+                  <div style={{ fontSize: 13, color: '#999' }}>
+                    Generate maintenance letters and record payments to see financial reports here.
+                  </div>
+                </div>
+              )
             }}
             scroll={{ x: 'max-content', y: 'calc(100vh - 600px)' }}
             size="small"

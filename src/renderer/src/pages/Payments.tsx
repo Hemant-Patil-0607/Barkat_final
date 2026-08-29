@@ -1553,7 +1553,7 @@ const Payments: React.FC = () => {
         }}
         centered
         className="payment-modal-responsive"
-        bodyStyle={{ padding: '12px 16px', maxHeight: '70vh', overflowY: 'auto' }}
+        styles={{ body: { padding: '12px 16px', maxHeight: '70vh', overflowY: 'auto' } }}
       >
         <Form
           form={form}

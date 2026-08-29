@@ -3,7 +3,7 @@ import { Modal, Button, Typography } from 'antd'
 import { DeleteOutlined, ExclamationCircleOutlined, WarningOutlined } from '@ant-design/icons'
 
 interface ConfirmationDialogProps {
-  visible: boolean
+  open: boolean
   onConfirm: () => void
   onCancel: () => void
   title?: string
@@ -17,7 +17,7 @@ interface ConfirmationDialogProps {
 }
 
 const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
-  visible,
+  open,
   onConfirm,
   onCancel,
   title,
@@ -52,7 +52,7 @@ const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
 
   return (
     <Modal
-      visible={visible}
+      open={open}
       onOk={onConfirm}
       onCancel={onCancel}
       title={title || 'Confirm action'}
@@ -72,16 +72,18 @@ const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
         </div>
       )}
 
-      <div
-        style={{
-          textAlign: 'center',
-          fontSize: '12px',
-          color: '#666',
-          fontStyle: 'italic'
-        }}
-      >
-        This action cannot be undone
-      </div>
+      {type !== 'info' && (
+        <div
+          style={{
+            textAlign: 'center',
+            fontSize: '12px',
+            color: '#666',
+            fontStyle: 'italic'
+          }}
+        >
+          This action cannot be undone
+        </div>
+      )}
     </Modal>
   )
 }
@@ -94,7 +96,7 @@ export const showDeleteConfirmation = (
 ) => {
   return (
     <ConfirmationDialog
-      visible={true}
+      open={true}
       onConfirm={onConfirm}
       onCancel={onCancel}
       title="Delete item?"
@@ -113,7 +115,7 @@ export const showBulkDeleteConfirmation = (
 ) => {
   return (
     <ConfirmationDialog
-      visible={true}
+      open={true}
       onConfirm={onConfirm}
       onCancel={onCancel}
       title={`Delete ${itemCount} item${itemCount > 1 ? 's' : ''}?`}
@@ -128,7 +130,7 @@ export const showBulkDeleteConfirmation = (
 export const showUnsavedChangesWarning = (onConfirm: () => void, onCancel: () => void) => {
   return (
     <ConfirmationDialog
-      visible={true}
+      open={true}
       onConfirm={onConfirm}
       onCancel={onCancel}
       title="Discard unsaved changes?"

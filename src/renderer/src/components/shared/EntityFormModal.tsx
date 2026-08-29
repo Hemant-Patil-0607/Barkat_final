@@ -66,7 +66,7 @@ export function EntityFormModal({
       onCancel={onCancel}
       width={isQuickMode ? 480 : width}
       style={{ maxWidth: '95vw', maxHeight: '90vh', top: isMobile ? 0 : 20 }}
-      bodyStyle={{ maxHeight: 'calc(90vh - 140px)', overflowY: 'auto' }}
+      styles={{ body: { maxHeight: 'calc(90vh - 140px)', overflowY: 'auto' } }}
       confirmLoading={confirmLoading}
       footer={modalFooter}
       className={isMobile ? 'mobile-fullscreen-modal mobile-single-column' : undefined}

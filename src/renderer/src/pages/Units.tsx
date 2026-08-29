@@ -546,7 +546,7 @@ const Units: React.FC = () => {
         }}
         centered
         className="unit-modal-responsive"
-        bodyStyle={{ padding: '12px 16px', maxHeight: '70vh', overflowY: 'auto' }}
+        styles={{ body: { padding: '12px 16px', maxHeight: '70vh', overflowY: 'auto' } }}
       >
         {/* Breadcrumb navigation for editing - styled like Generate Maintenance Letter */}
         {editingUnit && (

@@ -741,7 +741,7 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
       footer={null}
       width={900}
       style={{ maxWidth: '95vw', maxHeight: '90vh', top: 20 }}
-      bodyStyle={{ maxHeight: 'calc(90vh - 100px)', overflowY: 'auto', padding: '16px 24px' }}
+      styles={{ body: { maxHeight: 'calc(90vh - 100px)', overflowY: 'auto', padding: '16px 24px' } }}
       className="maintenance-rate-modal"
       destroyOnClose
     >

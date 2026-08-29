@@ -168,9 +168,9 @@ const Login: React.FC = () => {
           </>
         )}
 
-        {view === 'login' && (
+        {view === 'login' && import.meta.env.DEV && (
           <div style={{ textAlign: 'center', marginTop: 16 }}>
-            <Text type="secondary" style={{ fontSize: 12 }}>Default: admin@barkat.local / Admin@123</Text>
+            <Text type="secondary" style={{ fontSize: 12 }}>Dev: admin@barkat.local / Admin@123</Text>
           </div>
         )}
       </Card>

@@ -618,7 +618,7 @@ export const ImportWizard: React.FC<ImportWizardProps> = ({
       onCancel={onClose}
       width={isMobile ? '100vw' : 960}
       style={{ maxWidth: '95vw', maxHeight: '90vh', top: isMobile ? 0 : 24 }}
-      bodyStyle={{ maxHeight: 'calc(90vh - 110px)', overflowY: 'auto' }}
+      styles={{ body: { maxHeight: 'calc(90vh - 110px)', overflowY: 'auto' } }}
       footer={null}
       destroyOnClose
       className={isMobile ? 'mobile-fullscreen-modal' : undefined}

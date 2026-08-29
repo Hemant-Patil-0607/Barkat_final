@@ -9,3 +9,5 @@ export type { EntityFormModalProps } from './EntityFormModal'
 
 export { ImportWizard } from './ImportWizard'
 export type { ImportWizardProps, ImportStep, ImportColumn, ValidationError, ImportPreview } from './ImportWizard'
+
+export { default as ActionMenuButton } from './ActionMenuButton'

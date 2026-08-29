@@ -1233,7 +1233,7 @@ const Projects: React.FC = () => {
         }}
         centered
         className="project-modal-responsive"
-        bodyStyle={{ padding: '12px 16px', maxHeight: '70vh', overflowY: 'auto' }}
+        styles={{ body: { padding: '12px 16px', maxHeight: '70vh', overflowY: 'auto' } }}
       >
         <Form 
           form={form} 
@@ -1676,23 +1676,6 @@ const Projects: React.FC = () => {
                           ) : (
                             <Button size="small" onClick={() => setSectorConfigs(getABCSectorConfigs())}>
                               Start Manual Sectors (A, B, C)
-                            </Button>
-                          )}
-                          {process.env.NODE_ENV === 'development' && editingProject && (
-                            <Button 
-                              size="small" 
-                              type="dashed" 
-                              onClick={async () => {
-                                try {
-                                  const configs = await apiBridge.projects.getSectorPaymentConfigs(editingProject.id!)
-                                  message.info(`${configs?.length || 0} sector payment rows found`)
-                                } catch (error) {
-                                  console.error('[DEBUG] Manual fetch error:', error)
-                                  message.error('Could not load sector payment rows: ' + (error instanceof Error ? error.message : String(error)))
-                                }
-                              }}
-                            >
-                              Debug Fetch
                             </Button>
                           )}
                           <Button size="small" onClick={() => setSectorConfigs(getEmptySectorConfigs())}>
