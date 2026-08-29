@@ -184,3 +184,110 @@ export interface FinancialReportSummary {
   stats: { totalBilled: number; totalCollected: number; outstanding: number }
   yearlyTotals: Array<Record<string, unknown>>
 }
+
+export interface FinancialReportYearlyData {
+  billed: number
+  paid: number
+  balance: number
+}
+
+export interface FinancialReportYearlyTotal {
+  year: string
+  unitCount: number
+  billed: number
+  paid: number
+  balance: number
+}
+
+export interface FinancialReportRow extends Record<string, unknown> {
+  project_id: number
+  unit_id: number
+  unit_number: string
+  owner_name: string
+  project_name?: string
+  unit_type?: string
+  unit_status?: string
+  total_billed: number
+  total_paid: number
+  outstanding: number
+}
+
+export interface LetterRecalculationContext {
+  canRecalculate: boolean
+  blockers: string[]
+  savedRatePerSqft: number
+  currentRatePerSqft: number | null
+  warnings: string[]
+}
+
+export interface LetterCalculation {
+  unit_details: { plot_area: number; rate_per_sqft: number }
+  current_year_charges: { base_amount: number }
+  totals: {
+    total_arrears_with_penalty: number
+    early_payment_discount: number
+    amount_payable_before_due: number
+    amount_payable_after_due: number
+  }
+  arrears_breakdown: Array<{
+    financial_year: string
+    amount: number
+    penalty: number
+    total_with_penalty: number
+  }>
+  source_arrears_history: Array<{
+    financial_year: string
+    amount: number
+    penalty: number
+    total_with_penalty: number
+  }>
+  penalty_label?: string
+}
+
+export interface ProjectSetupSummary {
+  project_id: number
+  project_name: string
+  template_type?: string
+  import_profile_key?: string
+  unit_count: number
+  sector_codes: string[]
+  configured_sector_codes: string[]
+  sectors_missing_core_payment_config: string[]
+  sectors_without_qr_coverage: string[]
+  unit_types: string[]
+  rate_years: string[]
+  has_default_payment_details: boolean
+  has_default_qr: boolean
+  has_rate_for_financial_year: boolean
+  missing_rate_unit_types: string[]
+  blockers: string[]
+  warnings: string[]
+  ready_for_letters: boolean
+}
+
+export interface BackupExportResult {
+  success: boolean
+  backupPath?: string
+  error?: string
+}
+
+export interface RestoreBackupResult {
+  success: boolean
+  requiresRestart?: boolean
+  error?: string
+}
+
+export interface BatchPaymentResult {
+  successful: number
+  failed: number
+  results: Array<{ index: number; payment_id?: number; error?: string }>
+}
+
+export interface DashboardStats {
+  projects: number
+  units: number
+  pendingUnits: number
+  collectedThisYear: number
+  totalBilled: number
+  totalOutstanding: number
+}
