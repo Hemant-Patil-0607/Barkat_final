@@ -1,0 +1,186 @@
+export interface AuthUser {
+  id: string
+  email: string
+  name: string
+  roles: string[]
+  permissions: string[]
+  projectIds: number[] | null
+}
+
+export interface Project {
+  id?: number
+  project_code?: string
+  name: string
+  address?: string
+  city?: string
+  state?: string
+  pincode?: string
+  status?: string
+  letterhead_path?: string
+  account_name?: string
+  bank_name?: string
+  account_no?: string
+  ifsc_code?: string
+  branch?: string
+  branch_address?: string
+  qr_code_path?: string
+  template_type?: string
+  import_profile_key?: string
+  payment_modes?: string
+  contact_email?: string
+  contact_phone?: string
+  unit_count?: number
+  created_at?: string
+  total_units?: number
+  location?: string
+  registration_no?: string
+}
+
+export interface Unit {
+  id?: number
+  project_id: number
+  unit_number: string
+  sector_code?: string
+  owner_name: string
+  area_sqft: number
+  unit_type?: string
+  floor?: number
+  project_name?: string
+  status?: string
+  contact_number?: string
+  email?: string
+  penalty?: number
+  penalty_percentage?: number
+  billing_address?: string
+  resident_address?: string
+}
+
+export interface MaintenanceLetter {
+  id?: number
+  project_id: number
+  unit_id: number
+  financial_year: string
+  base_amount: number
+  arrears?: number
+  snapshot_rate_per_sqft?: number
+  snapshot_gst_percent?: number
+  snapshot_penalty_percentage?: number
+  snapshot_discount_percentage?: number
+  discount_amount: number
+  final_amount: number
+  due_date: string
+  status: string
+  generated_date: string
+  unit_number?: string
+  owner_name?: string
+  project_name?: string
+  sector_code?: string
+  unit_type?: string
+  is_paid?: boolean
+  is_sent?: boolean
+  add_ons_total?: number
+  letterhead_path?: string
+  sector_letterhead_path?: string
+  pdf_path?: string
+  pdf_storage_key?: string
+  pdf_storage_url?: string
+  add_ons?: LetterAddOn[]
+}
+
+export interface LetterAddOn {
+  id: number
+  letter_id: number
+  addon_name: string
+  addon_amount: number
+  remarks?: string
+}
+
+export interface BatchLetterResult {
+  success: boolean
+  created_count: number
+  skipped_count: number
+  created_letter_ids: number[]
+  skipped_unit_ids: number[]
+}
+
+export interface MaintenanceRate {
+  id?: number
+  project_id: number
+  financial_year: string
+  unit_type?: string
+  rate_per_sqft: number
+  gst_percent?: number
+  penalty_percentage?: number | null
+  billing_frequency?: string
+  project_name?: string
+  slabs?: MaintenanceSlab[]
+}
+
+export interface MaintenanceSlab {
+  id?: number
+  rate_id: number
+  due_date: string
+  discount_percentage: number
+  is_early_payment: boolean
+}
+
+export interface Payment {
+  id?: number
+  project_id: number
+  unit_id: number
+  letter_id?: number
+  payment_date: string
+  payment_amount: number
+  payment_mode: string
+  cheque_number?: string
+  remarks?: string
+  payment_status?: string
+  unit_number?: string
+  owner_name?: string
+  project_name?: string
+  receipt_number?: string
+  financial_year?: string
+  reference_number?: string
+}
+
+export interface ProjectSectorPaymentConfig {
+  id?: number
+  project_id: number
+  sector_code: string
+  account_name?: string
+  bank_name?: string
+  account_no?: string
+  ifsc_code?: string
+  branch?: string
+  qr_code_path?: string
+  letterhead_path?: string
+  created_at?: string
+  updated_at?: string
+}
+
+export interface ProjectChargesConfig {
+  project_id: number
+  id?: number
+  na_tax_rate_per_sqft: number
+  solar_contribution: number
+  cable_charges: number
+  penalty_percentage: number
+  penalty_label: 'Penalty' | 'Late Payment Charges'
+  early_payment_discount_percentage: number
+  created_at?: string
+  updated_at?: string
+}
+
+export interface FinancialReportFilters {
+  searchText?: string
+  selectedUnitType?: string | null
+  selectedStatus?: string | null
+  outstandingRange?: [number | null, number | null]
+}
+
+export interface FinancialReportSummary {
+  rows: Array<Record<string, unknown>>
+  years: string[]
+  stats: { totalBilled: number; totalCollected: number; outstanding: number }
+  yearlyTotals: Array<Record<string, unknown>>
+}
