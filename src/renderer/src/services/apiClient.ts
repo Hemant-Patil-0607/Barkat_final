@@ -68,6 +68,37 @@ export function getStoredUser<T>(): T | null {
 }
 
 // ---------------------------------------------------------------------------
+// Response normalizer — converts Prisma camelCase to frontend snake_case
+// ---------------------------------------------------------------------------
+
+function camelToSnake(key: string): string {
+  return key.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function normalizeKeys(obj: any): any {
+  if (obj === null || obj === undefined) return obj
+  if (typeof obj === 'string' || typeof obj === 'number' || typeof obj === 'boolean') {
+    // Convert Prisma Decimal strings to numbers
+    if (typeof obj === 'string' && /^\d+(\.\d+)?$/.test(obj) && obj.length < 20) {
+      const n = Number(obj)
+      if (Number.isFinite(n)) return n
+    }
+    return obj
+  }
+  if (Array.isArray(obj)) return obj.map(normalizeKeys)
+  if (typeof obj === 'object' && obj.constructor === Object) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const out: Record<string, any> = {}
+    for (const [k, v] of Object.entries(obj)) {
+      out[camelToSnake(k)] = normalizeKeys(v)
+    }
+    return out
+  }
+  return obj
+}
+
+// ---------------------------------------------------------------------------
 // HTTP helpers
 // ---------------------------------------------------------------------------
 
@@ -95,7 +126,7 @@ async function httpFetch<T>(path: string, options: RequestInit = {}): Promise<T>
         throw new Error(body || `HTTP ${retry.status}`)
       }
       if (retry.status === 204) return undefined as T
-      return retry.json() as Promise<T>
+      return normalizeKeys(await retry.json()) as T
     }
   }
 
@@ -110,7 +141,7 @@ async function httpFetch<T>(path: string, options: RequestInit = {}): Promise<T>
   }
 
   if (res.status === 204) return undefined as T
-  return res.json() as Promise<T>
+  return normalizeKeys(await res.json()) as T
 }
 
 let refreshPromise: Promise<boolean> | null = null
@@ -140,6 +171,16 @@ async function tryRefresh(): Promise<boolean> {
 // ---------------------------------------------------------------------------
 // Public API — mirrors window.api shape but over HTTP when in cloud mode
 // ---------------------------------------------------------------------------
+
+export { normalizeKeys }
+
+/** Build query string from object, omitting undefined/null values */
+export function buildQuery(params?: Record<string, unknown>): string {
+  if (!params) return ''
+  const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== null)
+  if (entries.length === 0) return ''
+  return '?' + entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join('&')
+}
 
 export const apiClient = {
   /** Raw HTTP GET/POST helpers for new code */

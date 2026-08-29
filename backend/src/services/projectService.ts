@@ -155,21 +155,193 @@ export async function saveChargesConfig(data: Record<string, unknown>) {
   })
 }
 
-export async function getDashboardStats(projectIds?: number[] | null) {
-  const projectWhere = projectIds ? { id: { in: projectIds } } : undefined
+export async function getDashboardStats(
+  projectIds?: number[] | null,
+  filters?: { financialYear?: string; unitType?: string; status?: string }
+) {
+  const projectWhere: Record<string, unknown> = projectIds ? { id: { in: projectIds } } : {}
+  if (filters?.status) projectWhere.status = filters.status
   const projects = await prisma.project.count({ where: projectWhere })
-  const units = await prisma.unit.count({ where: projectWhere ? { projectId: { in: projectIds! } } : undefined })
+
+  const unitWhere: Record<string, unknown> = {}
+  if (projectIds) unitWhere.projectId = { in: projectIds }
+  if (filters?.unitType) unitWhere.unitType = filters.unitType
+  if (filters?.status) unitWhere.project = { status: filters.status }
+  const units = await prisma.unit.count({ where: unitWhere })
+
+  const letterWhere: Record<string, unknown> = {}
+  if (projectIds) letterWhere.projectId = { in: projectIds }
+  if (filters?.financialYear) letterWhere.financialYear = filters.financialYear
+  if (filters?.unitType) letterWhere.unit = { unitType: filters.unitType }
+  if (filters?.status) letterWhere.project = { status: filters.status }
   const letters = await prisma.maintenanceLetter.findMany({
-    where: projectIds ? { projectId: { in: projectIds } } : undefined,
+    where: letterWhere as never,
     select: { finalAmount: true, isPaid: true },
   })
+
+  const paymentWhere: Record<string, unknown> = {}
+  if (projectIds) paymentWhere.projectId = { in: projectIds }
+  if (filters?.financialYear) paymentWhere.financialYear = filters.financialYear
+  if (filters?.unitType) paymentWhere.unit = { unitType: filters.unitType }
+  if (filters?.status) paymentWhere.project = { status: filters.status }
   const payments = await prisma.payment.findMany({
-    where: projectIds ? { projectId: { in: projectIds } } : undefined,
+    where: paymentWhere as never,
     select: { paymentAmount: true },
   })
+
   const totalBilled = letters.reduce((s, l) => s + Number(l.finalAmount), 0)
   const totalCollected = payments.reduce((s, p) => s + Number(p.paymentAmount), 0)
+  const collectedThisYear = totalCollected
   const pendingUnits = letters.filter((l) => !l.isPaid).length
 
-  return { projects, units, pendingUnits, totalBilled, totalCollected, totalOutstanding: totalBilled - totalCollected }
+  return { projects, units, pendingUnits, collectedThisYear, totalBilled, totalOutstanding: totalBilled - totalCollected }
+}
+
+export async function getSetupSummary(
+  projectId: number,
+  financialYear?: string,
+  projectIds?: number[] | null
+) {
+  const project = await prisma.project.findUnique({ where: { id: projectId } })
+  if (!project) throw new AppError(404, 'Project not found', 'NOT_FOUND')
+  if (projectIds && !projectIds.includes(projectId)) throw new AppError(403, 'Access denied', 'FORBIDDEN')
+
+  const unitCount = await prisma.unit.count({ where: { projectId } })
+
+  const unitsWithoutSectorCode = await prisma.unit.count({
+    where: { projectId, OR: [{ sectorCode: null }, { sectorCode: '' }] },
+  })
+
+  const sectorRows = await prisma.unit.findMany({
+    where: { projectId, sectorCode: { not: null } },
+    distinct: ['sectorCode'],
+    select: { sectorCode: true },
+  })
+  const sectorCodes = [...new Set(sectorRows.map((r) => r.sectorCode).filter(Boolean) as string[])].sort()
+
+  const unitTypeRows = await prisma.unit.findMany({
+    where: { projectId },
+    distinct: ['unitType'],
+    select: { unitType: true },
+  })
+  const unitTypes = [...new Set(unitTypeRows.map((r) => r.unitType).filter(Boolean) as string[])].sort()
+
+  const sectorConfigs = await prisma.projectSectorPaymentConfig.findMany({ where: { projectId } })
+
+  const configuredSectorCodes = sectorConfigs
+    .filter((sc) => {
+      return !!sc.sectorCode && (
+        (!!sc.accountName && !!sc.bankName && !!sc.accountNo && !!sc.ifscCode) || !!sc.qrCodePath
+      )
+    })
+    .map((sc) => sc.sectorCode)
+    .filter(Boolean)
+
+  const sectorsWithBankDetails = sectorConfigs.filter((sc) => {
+    return !!sc.sectorCode && !!sc.accountName && !!sc.bankName && !!sc.accountNo && !!sc.ifscCode
+  })
+
+  const sectorsWithQr = new Set(
+    sectorConfigs.filter((sc) => !!sc.qrCodePath).map((sc) => sc.sectorCode)
+  )
+
+  const hasDefaultPaymentDetails =
+    !!project.accountName && !!project.bankName && !!project.accountNo && !!project.ifscCode
+
+  const allSectorsConfigured = sectorCodes.length > 0 &&
+    sectorCodes.every((sc) => sectorsWithBankDetails.some((swb) => swb.sectorCode === sc) || hasDefaultPaymentDetails)
+
+  const sectorsMissingCorePaymentConfig = sectorCodes.filter(
+    (sc) => !sectorsWithBankDetails.some((swb) => swb.sectorCode === sc) && !hasDefaultPaymentDetails
+  )
+
+  const isBankDetailsReady = unitCount > 0 && unitsWithoutSectorCode === 0 && sectorCodes.length > 0 && allSectorsConfigured
+  const hasDefaultQr = !!project.qrCodePath
+
+  const sectorsWithoutQrCoverage = sectorCodes.filter(
+    (sc) => !hasDefaultQr && !sectorsWithQr.has(sc)
+  )
+
+  const rateYears = await prisma.maintenanceRate.findMany({
+    where: { projectId },
+    distinct: ['financialYear'],
+    orderBy: { financialYear: 'desc' },
+    select: { financialYear: true },
+  })
+  const rateYearsList = rateYears.map((r) => r.financialYear)
+
+  const targetFY = financialYear || rateYearsList[0] || ''
+  const hasRateForTargetFY = targetFY ? rateYearsList.includes(targetFY) : false
+
+  let missingRateUnitTypes: string[] = []
+  if (targetFY) {
+    const rateTypes = await prisma.maintenanceRate.findMany({
+      where: { projectId, financialYear: targetFY },
+      distinct: ['unitType'],
+      select: { unitType: true },
+    })
+    const rateTypeSet = new Set(rateTypes.map((r) => r.unitType))
+    const coversAllUnits = rateTypeSet.has('All')
+    missingRateUnitTypes = coversAllUnits
+      ? []
+      : unitTypes.filter((ut) => ut !== 'All' && !rateTypeSet.has(ut))
+  }
+
+  const blockers: string[] = []
+  const warnings: string[] = []
+
+  if (unitCount === 0) blockers.push('Import units before generating maintenance letters.')
+  if (unitCount > 0 && unitsWithoutSectorCode > 0) blockers.push('Assign a sector code to every unit before generating maintenance letters.')
+  if (!hasRateForTargetFY) {
+    blockers.push(`Add maintenance rates for FY ${targetFY}.`)
+  } else if (missingRateUnitTypes.length > 0) {
+    blockers.push(`Add FY ${targetFY} rates for unit types: ${missingRateUnitTypes.join(', ')}.`)
+  }
+  if (!isBankDetailsReady) {
+    if (sectorCodes.length === 0 && unitCount > 0 && unitsWithoutSectorCode === 0) {
+      blockers.push('Detected units are missing sector grouping. Add sector codes to units first.')
+    } else if (sectorsMissingCorePaymentConfig.length > 0) {
+      blockers.push(`Complete sector bank details for: ${sectorsMissingCorePaymentConfig.join(', ')}.`)
+    }
+  }
+
+  if (!project.importProfileKey) warnings.push('Import profile is not selected. Excel parsing may be inconsistent.')
+  if (!project.templateType) warnings.push('Template type is not selected. Standard maintenance letter layout will be used.')
+  if (hasDefaultPaymentDetails && sectorsMissingCorePaymentConfig.length > 0) {
+    warnings.push('Some sectors will use the project default bank details because individual sector bank details are not configured yet.')
+  }
+  if (sectorsWithoutQrCoverage.length > 0) {
+    warnings.push(`QR/barcode image is missing for: ${sectorsWithoutQrCoverage.join(', ')}. Letters will generate without a scannable code for those sectors.`)
+  }
+
+  return {
+    project_id: projectId,
+    project_name: project.name,
+    template_type: project.templateType,
+    import_profile_key: project.importProfileKey,
+    unit_count: unitCount,
+    sector_codes: sectorCodes,
+    configured_sector_codes: configuredSectorCodes,
+    sectors_missing_core_payment_config: sectorsMissingCorePaymentConfig,
+    sectors_without_qr_coverage: sectorsWithoutQrCoverage,
+    unit_types: unitTypes,
+    rate_years: rateYearsList,
+    has_default_payment_details: hasDefaultPaymentDetails,
+    has_default_qr: hasDefaultQr,
+    has_rate_for_financial_year: hasRateForTargetFY,
+    missing_rate_unit_types: missingRateUnitTypes,
+    blockers,
+    warnings,
+    ready_for_letters: blockers.length === 0,
+  }
+}
+
+export async function getSetupSummaries(projectIds?: number[] | null, financialYear?: string) {
+  const where = projectIds ? { id: { in: projectIds } } : undefined
+  const projects = await prisma.project.findMany({ where, orderBy: { name: 'asc' } })
+  const results = []
+  for (const p of projects) {
+    results.push(await getSetupSummary(p.id, financialYear, projectIds))
+  }
+  return results
 }

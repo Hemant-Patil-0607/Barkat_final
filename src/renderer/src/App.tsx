@@ -4,6 +4,7 @@ import Layout from './components/Layout'
 import { App as AntdApp, ConfigProvider, Spin } from 'antd'
 import ErrorBoundary from './components/ErrorBoundary'
 import { WorkingFinancialYearProvider } from './context/WorkingFinancialYearContext'
+import { WorkingProjectProvider } from './context/WorkingProjectContext'
 import { AuthProvider } from './context/AuthContext'
 import ProtectedRoute from './components/ProtectedRoute'
 import { bindMessageApi } from './utils/appMessage'
@@ -17,6 +18,7 @@ const Payments = lazy(() => import('./pages/Payments'))
 const Reports = lazy(() => import('./pages/Reports'))
 const Settings = lazy(() => import('./pages/Settings'))
 const Login = lazy(() => import('./pages/Login'))
+const ResetPassword = lazy(() => import('./pages/ResetPassword'))
 
 const MESSAGE_CONFIG = {
   top: 88,
@@ -84,7 +86,8 @@ const App: React.FC = () => {
         <AntdAppBridge>
           <AuthProvider>
             <WorkingFinancialYearProvider>
-              <Router>
+              <WorkingProjectProvider>
+                <Router>
                 <ErrorBoundary>
                   <Suspense
                     fallback={
@@ -102,19 +105,20 @@ const App: React.FC = () => {
                   >
                     <Routes>
                       <Route path="/login" element={<Login />} />
+                      <Route path="/reset-password" element={<ResetPassword />} />
                       <Route
                         path="/*"
                         element={
                           <ProtectedRoute>
                             <Layout>
                               <Routes>
-                                <Route path="/" element={<Dashboard />} />
-                                <Route path="/projects" element={<Projects />} />
-                                <Route path="/units" element={<Units />} />
-                                <Route path="/billing" element={<Billing />} />
-                                <Route path="/payments" element={<Payments />} />
-                                <Route path="/reports" element={<Reports />} />
-                                <Route path="/settings" element={<Settings />} />
+                                <Route path="/" element={<ProtectedRoute permission="dashboard:read"><Dashboard /></ProtectedRoute>} />
+                                <Route path="/projects" element={<ProtectedRoute permission="projects:read"><Projects /></ProtectedRoute>} />
+                                <Route path="/units" element={<ProtectedRoute permission="units:read"><Units /></ProtectedRoute>} />
+                                <Route path="/billing" element={<ProtectedRoute permission="letters:read"><Billing /></ProtectedRoute>} />
+                                <Route path="/payments" element={<ProtectedRoute permission="payments:read"><Payments /></ProtectedRoute>} />
+                                <Route path="/reports" element={<ProtectedRoute permission="reports:read"><Reports /></ProtectedRoute>} />
+                                <Route path="/settings" element={<ProtectedRoute permission="settings:read"><Settings /></ProtectedRoute>} />
                               </Routes>
                             </Layout>
                           </ProtectedRoute>
@@ -123,7 +127,8 @@ const App: React.FC = () => {
                     </Routes>
                   </Suspense>
                 </ErrorBoundary>
-              </Router>
+                </Router>
+              </WorkingProjectProvider>
             </WorkingFinancialYearProvider>
           </AuthProvider>
         </AntdAppBridge>

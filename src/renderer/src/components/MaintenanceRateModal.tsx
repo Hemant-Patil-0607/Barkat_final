@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import { apiBridge } from '../services/apiBridge'
 import {
   Modal,
   Table,
@@ -145,7 +146,7 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
 
     setLoading(true)
     try {
-      const data = await window.api.rates.getByProject(projectId)
+      const data = await apiBridge.rates.getByProject(projectId)
       setRates(data || [])
     } catch (error) {
       console.error('Failed to fetch rates:', error)
@@ -159,7 +160,7 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
     if (!projectId) return
 
     try {
-      const config = await window.api.projects.getChargesConfig(projectId)
+      const config = await apiBridge.projects.getChargesConfig(projectId)
       setProjectChargesConfig(
         config
           ? {
@@ -369,21 +370,21 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
           ? 'Late Payment Charges'
           : 'Penalty'
       if (editingRateId) {
-        await window.api.rates.update(editingRateId, {
+        await apiBridge.rates.update(editingRateId, {
           ...values,
           unit_type: values.unit_type || 'Bungalow',
           gst_percent: values.gst_percent ?? 0,
           penalty_percentage: values.penalty_percentage ?? null,
           billing_frequency: values.billing_frequency
         })
-        await window.api.projects.saveChargesConfig({
+        await apiBridge.projects.saveChargesConfig({
           ...projectChargesConfig,
           project_id: projectId,
           penalty_label: normalizedPenaltyLabel
         })
         message.success('Rate updated')
       } else {
-        await window.api.rates.create({
+        await apiBridge.rates.create({
           ...values,
           unit_type: values.unit_type || 'Bungalow',
           gst_percent: values.gst_percent ?? 0,
@@ -391,7 +392,7 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
           billing_frequency: values.billing_frequency || 'YEARLY',
           project_id: projectId
         } as MaintenanceRate)
-        await window.api.projects.saveChargesConfig({
+        await apiBridge.projects.saveChargesConfig({
           ...projectChargesConfig,
           project_id: projectId,
           penalty_label: normalizedPenaltyLabel
@@ -431,7 +432,7 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
 
   const handleDeleteRate = async (id: number): Promise<void> => {
     try {
-      await window.api.rates.delete(id)
+      await apiBridge.rates.delete(id)
       message.success('Rate deleted')
       fetchRates()
       if (selectedRate?.id === id) {
@@ -457,7 +458,7 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
     slabForm.resetFields()
     setLoadingSlabs(true)
     try {
-      const data = await window.api.rates.getSlabs(rate.id!)
+      const data = await apiBridge.rates.getSlabs(rate.id!)
       setSlabs(data || [])
     } catch (error) {
       console.error('Failed to fetch slabs:', error)
@@ -495,14 +496,14 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
 
       setLoadingSlabs(true)
       if (editingSlabId) {
-        await window.api.rates.updateSlab(editingSlabId, {
+        await apiBridge.rates.updateSlab(editingSlabId, {
           due_date: values.due_date,
           discount_percentage: values.discount_percentage,
           is_early_payment: true
         })
         message.success('Slab updated')
       } else {
-        await window.api.rates.addSlab({
+        await apiBridge.rates.addSlab({
           ...values,
           rate_id: selectedRate.id!,
           is_early_payment: true
@@ -536,7 +537,7 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
 
   const handleDeleteSlab = async (id: number): Promise<void> => {
     try {
-      await window.api.rates.deleteSlab(id)
+      await apiBridge.rates.deleteSlab(id)
       message.success('Slab deleted')
       if (editingSlabId === id) {
         setEditingSlabId(null)

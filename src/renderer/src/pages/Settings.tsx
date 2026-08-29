@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react'
-import { Card, Button, Typography, Space, Divider, Alert, Modal, List, Tag } from 'antd'
-import { DownloadOutlined, UploadOutlined, ToolOutlined, DatabaseOutlined } from '@ant-design/icons'
+import { apiBridge } from '../services/apiBridge'
+import { apiClient, isCloudMode } from '../services/apiClient'
+import { Card, Button, Typography, Space, Divider, Alert, Modal, List, Tag, Form, Input } from 'antd'
+import { DownloadOutlined, UploadOutlined, ToolOutlined, DatabaseOutlined, LockOutlined } from '@ant-design/icons'
 import { appMessage as message } from '../utils/appMessage'
 
 const { Title, Paragraph, Text } = Typography
@@ -47,6 +49,8 @@ const Settings: React.FC = () => {
   const [backupConfig, setBackupConfig] = useState<BackupConfigState | null>(null)
   const [backups, setBackups] = useState<BackupListItem[]>([])
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
+  const [changingPassword, setChangingPassword] = useState(false)
+  const [passwordForm] = Form.useForm()
   const latestBackup = backups[0]
   const verifiedBackupCount = backups.filter((backup) => backup.isVerifiedSnapshot).length
 
@@ -54,9 +58,9 @@ const Settings: React.FC = () => {
     setDiagnosticsLoading(true)
     try {
       const [config, backupList, info] = await Promise.all([
-        window.api.backup.getConfig(),
-        window.api.backup.listBackups(),
-        window.api.system.getAppInfo()
+        apiBridge.backup.getConfig(),
+        apiBridge.backup.listBackups(),
+        apiBridge.system.getAppInfo()
       ])
       setBackupConfig(config)
       setBackups(backupList)
@@ -77,9 +81,9 @@ const Settings: React.FC = () => {
     try {
       setExporting(true)
 
-      const defaultFileName = await window.api.backup.getExportDefaultName()
+      const defaultFileName = await apiBridge.backup.getExportDefaultName()
 
-      const savePath = await window.api.dialog.saveFile({
+      const savePath = await apiBridge.dialog.saveFile({
         title: 'Export Barkat Backup',
         defaultPath: defaultFileName,
         filters: [
@@ -94,7 +98,7 @@ const Settings: React.FC = () => {
         return
       }
 
-      const result = await window.api.backup.exportBackup(savePath)
+      const result = await apiBridge.backup.exportBackup(savePath)
       if (!result.success || !result.backupPath) {
         message.error(`Could not export the backup: ${result.error}`)
         return
@@ -113,7 +117,7 @@ const Settings: React.FC = () => {
   const handleImport = async (): Promise<void> => {
     try {
       setImporting(true)
-      const result = await window.api.dialog.selectLocalFile({
+      const result = await apiBridge.dialog.selectLocalFile({
         title: 'Select Barkat Backup File',
         filters: [
           { name: 'Barkat Backup Files', extensions: ['barkatbackup'] },
@@ -123,7 +127,7 @@ const Settings: React.FC = () => {
       })
 
       if (result) {
-        const importResult = await window.api.backup.restoreBackup(result)
+        const importResult = await apiBridge.backup.restoreBackup(result)
 
         if (importResult.success) {
           await loadDiagnostics()
@@ -152,7 +156,7 @@ const Settings: React.FC = () => {
   const handleDatabaseRepair = async (): Promise<void> => {
     setRepairing(true)
     try {
-      const results = await window.api.database.repair()
+      const results = await apiBridge.database.repair()
       setRepairResults(results)
       setIsRepairModalOpen(true)
       if (results.success) {
@@ -165,6 +169,28 @@ const Settings: React.FC = () => {
       message.error('Could not repair the database: ' + error.message)
     } finally {
       setRepairing(false)
+    }
+  }
+
+  const handleChangePassword = async (values: { currentPassword: string; newPassword: string; confirmPassword: string }): Promise<void> => {
+    if (values.newPassword !== values.confirmPassword) {
+      message.error('New passwords do not match')
+      return
+    }
+    if (values.newPassword.length < 8) {
+      message.error('New password must be at least 8 characters')
+      return
+    }
+    setChangingPassword(true)
+    try {
+      await apiClient.auth.changePassword(values.currentPassword, values.newPassword)
+      message.success('Password changed successfully')
+      passwordForm.resetFields()
+    } catch (err: unknown) {
+      const error = err as Error
+      message.error(error.message || 'Could not change password')
+    } finally {
+      setChangingPassword(false)
     }
   }
 
@@ -228,6 +254,61 @@ const Settings: React.FC = () => {
             Check & Repair
           </Button>
         </Card>
+
+        {isCloudMode() && (
+          <Card title="Change Password" className="page-action-card" style={{ gridColumn: '1 / -1' }}>
+            <Paragraph>
+              Update your account password. You will remain signed in after changing it.
+            </Paragraph>
+            <Form
+              form={passwordForm}
+              layout="vertical"
+              onFinish={handleChangePassword}
+              style={{ maxWidth: 400, marginTop: 16 }}
+            >
+              <Form.Item
+                name="currentPassword"
+                label="Current Password"
+                rules={[{ required: true, message: 'Please enter your current password' }]}
+              >
+                <Input.Password prefix={<LockOutlined />} placeholder="Enter current password" />
+              </Form.Item>
+              <Form.Item
+                name="newPassword"
+                label="New Password"
+                rules={[
+                  { required: true, message: 'Please enter a new password' },
+                  { min: 8, message: 'Password must be at least 8 characters' },
+                ]}
+              >
+                <Input.Password prefix={<LockOutlined />} placeholder="Enter new password" />
+              </Form.Item>
+              <Form.Item
+                name="confirmPassword"
+                label="Confirm New Password"
+                dependencies={['newPassword']}
+                rules={[
+                  { required: true, message: 'Please confirm your new password' },
+                  ({ getFieldValue }) => ({
+                    validator(_, value) {
+                      if (!value || getFieldValue('newPassword') === value) {
+                        return Promise.resolve()
+                      }
+                      return Promise.reject(new Error('Passwords do not match'))
+                    },
+                  }),
+                ]}
+              >
+                <Input.Password prefix={<LockOutlined />} placeholder="Confirm new password" />
+              </Form.Item>
+              <Form.Item>
+                <Button type="primary" htmlType="submit" loading={changingPassword}>
+                  Change Password
+                </Button>
+              </Form.Item>
+            </Form>
+          </Card>
+        )}
       </div>
 
       <Card title="System Diagnostics" className="page-toolbar-card settings-diagnostics-card">

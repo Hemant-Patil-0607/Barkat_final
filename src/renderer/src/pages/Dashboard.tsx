@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { apiBridge } from '../services/apiBridge'
 import {
   Row,
   Col,
@@ -20,6 +21,7 @@ import { Project } from '@preload/types'
 import { useAsyncOperation } from '../hooks/useAsyncOperation'
 import FilterPanel, { createSelectFilter } from '../components/shared/FilterPanel'
 import { useWorkingFinancialYear } from '../context/WorkingFinancialYearContext'
+import { useWorkingProject } from '../context/WorkingProjectContext'
 
 const { Title, Text } = Typography
 
@@ -39,9 +41,9 @@ const Dashboard: React.FC = () => {
   const navigate = useNavigate()
   const { execute: executeAsync } = useAsyncOperation()
   const { workingFY } = useWorkingFinancialYear()
+  const { workingProjectId } = useWorkingProject()
   const [loading, setLoading] = useState(true)
   const [projects, setProjects] = useState<Project[]>([])
-  const [selectedProject, setSelectedProject] = useState<number | undefined>(undefined)
   const [selectedUnitType, setSelectedUnitType] = useState<string | undefined>(undefined)
   const [selectedStatus, setSelectedStatus] = useState<string | undefined>(undefined)
 
@@ -63,7 +65,7 @@ const Dashboard: React.FC = () => {
     const fetchProjects = async (): Promise<void> => {
       await executeAsync(
         async () => {
-          const data = await window.api.projects.getAll()
+          const data = await apiBridge.projects.getAll()
           setProjects(data)
         },
         {
@@ -83,7 +85,7 @@ const Dashboard: React.FC = () => {
     const fetchYears = async (): Promise<void> => {
       await executeAsync(
         async () => {
-          const years = await window.api.reports.getAvailableFinancialYears(selectedProject)
+          const years = await apiBridge.reports.getAvailableFinancialYears(workingProjectId ?? undefined)
           setAvailableFYs(years)
         },
         {
@@ -93,7 +95,7 @@ const Dashboard: React.FC = () => {
       )
     }
     fetchYears()
-  }, [defaultFY, executeAsync, selectedProject])
+  }, [defaultFY, executeAsync, workingProjectId])
 
   useEffect(() => {
     const fetchDashboardData = async (): Promise<void> => {
@@ -103,8 +105,8 @@ const Dashboard: React.FC = () => {
       try {
         await executeAsync(
           async () => {
-            const data = await window.api.projects.getDashboardStats(
-              selectedProject,
+            const data = await apiBridge.projects.getDashboardStats(
+              workingProjectId ?? undefined,
               selectedFY,
               selectedUnitType,
               selectedStatus
@@ -123,23 +125,21 @@ const Dashboard: React.FC = () => {
     }
 
     fetchDashboardData()
-  }, [executeAsync, selectedProject, selectedFY, selectedUnitType, selectedStatus])
+  }, [executeAsync, workingProjectId, selectedFY, selectedUnitType, selectedStatus])
 
   const financialYears = availableFYs
 
   // Check if any filters are active
   const hasActiveFilters = useMemo(() => {
     return (
-      selectedProject !== undefined ||
       selectedUnitType !== undefined ||
       selectedStatus !== undefined ||
       selectedFY !== defaultFY
     )
-  }, [selectedProject, selectedUnitType, selectedStatus, selectedFY, defaultFY])
+  }, [selectedUnitType, selectedStatus, selectedFY, defaultFY])
 
   // Clear all filters
   const clearAllFilters = useCallback(() => {
-    setSelectedProject(undefined)
     setSelectedUnitType(undefined)
     setSelectedStatus(undefined)
     setSelectedFY(defaultFY)
@@ -147,30 +147,6 @@ const Dashboard: React.FC = () => {
 
   const dashboardFilterFields = useMemo(
     () => [
-      createSelectFilter(
-        'selectedProject',
-        'Project',
-        projects.flatMap((project) =>
-          project.id !== undefined
-            ? [
-                {
-                  value: project.id,
-                  label: project.project_code
-                    ? `${project.project_code} - ${project.name}`
-                    : project.name
-                }
-              ]
-            : []
-        ),
-        'All Projects',
-        {
-          emptyValue: undefined,
-          formatValue: (value) => {
-            const project = projects.find((item) => item.id === value)
-            return project?.name || ''
-          }
-        }
-      ),
       createSelectFilter(
         'selectedFY',
         'Financial Year',
@@ -211,20 +187,16 @@ const Dashboard: React.FC = () => {
 
   const dashboardFilterValues = useMemo(
     () => ({
-      selectedProject,
       selectedFY,
       selectedUnitType,
       selectedStatus
     }),
-    [selectedFY, selectedProject, selectedStatus, selectedUnitType]
+    [selectedFY, selectedUnitType, selectedStatus]
   )
 
   const handleDashboardFilterChange = useCallback(
     (key: string, value: unknown) => {
       switch (key) {
-        case 'selectedProject':
-          setSelectedProject((value as number | undefined) ?? undefined)
-          break
         case 'selectedFY':
           setSelectedFY((value as string | undefined) ?? defaultFY)
           break

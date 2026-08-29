@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import { apiBridge } from '../services/apiBridge'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
   Table,
@@ -221,8 +222,8 @@ const Projects: React.FC = () => {
     setLoading(true)
     try {
       const [data, summaries] = await Promise.all([
-        window.api.projects.getAll(),
-        window.api.projects.getSetupSummaries(workingFY)
+        apiBridge.projects.getAll(),
+        apiBridge.projects.getSetupSummaries(workingFY)
       ])
       setProjects(data)
       setProjectSetupSummaries(
@@ -247,7 +248,7 @@ const Projects: React.FC = () => {
 
     // Fetch existing sector configs from database
     try {
-      const existingSectorConfigs = await window.api.projects.getSectorPaymentConfigs(record.id!)
+      const existingSectorConfigs = await apiBridge.projects.getSectorPaymentConfigs(record.id!)
       setSectorConfigs(existingSectorConfigs || [])
     } catch (error) {
       if (process.env.NODE_ENV === 'development') {
@@ -421,7 +422,7 @@ const Projects: React.FC = () => {
 
   const pickSectorQrFile = async (index: number): Promise<void> => {
     try {
-      const selectedPath = await window.api.dialog.selectLocalFile({
+      const selectedPath = await apiBridge.dialog.selectLocalFile({
         title: 'Select Sector QR / Barcode Image',
         filters: [
           {
@@ -438,7 +439,7 @@ const Projects: React.FC = () => {
         const targetPath = `${targetDir}/${fileName}`
         
         // Use the backend to copy the file to app directory
-        const copyResult = await window.api.files.copyAssetFile(selectedPath, targetPath)
+        const copyResult = await apiBridge.files.copyAssetFile(selectedPath, targetPath)
         
         if (copyResult.success) {
           handleSectorConfigChange(index, 'qr_code_path', targetPath)
@@ -455,7 +456,7 @@ const Projects: React.FC = () => {
 
   const pickSectorLetterheadFile = async (index: number): Promise<void> => {
     try {
-      const selectedPath = await window.api.dialog.selectLocalFile({
+      const selectedPath = await apiBridge.dialog.selectLocalFile({
         title: 'Select Sector Letterhead Image',
         filters: [
           {
@@ -475,7 +476,7 @@ const Projects: React.FC = () => {
           `project-${editingProject?.id || 'draft'}-sector-${sectorCode}`,
           extension
         )
-        const copyResult = await window.api.files.copyAssetFile(selectedPath, targetPath)
+        const copyResult = await apiBridge.files.copyAssetFile(selectedPath, targetPath)
 
         if (copyResult.success) {
           const hadPreviousLetterhead = Boolean(
@@ -570,7 +571,7 @@ const Projects: React.FC = () => {
     try {
       const results: StandardWorkbookProjectImportResult[] = []
       for (const projectPreview of preview.projects) {
-        const result = await window.api.projects.importStandardWorkbookProject({
+        const result = await apiBridge.projects.importStandardWorkbookProject({
           project: projectPreview.project,
           sector_configs: projectPreview.sector_configs,
           rates: projectPreview.rates,
@@ -660,8 +661,8 @@ const Projects: React.FC = () => {
     const backupMessageKey = 'project-delete-backup'
 
     try {
-      const defaultFileName = await window.api.backup.getExportDefaultName()
-      const savePath = await window.api.dialog.saveFile({
+      const defaultFileName = await apiBridge.backup.getExportDefaultName()
+      const savePath = await apiBridge.dialog.saveFile({
         title: 'Export Barkat Backup',
         defaultPath: defaultFileName,
         filters: [
@@ -677,7 +678,7 @@ const Projects: React.FC = () => {
       }
 
       message.loading({ content: 'Exporting backup...', key: backupMessageKey })
-      const result = await window.api.backup.exportBackup(savePath)
+      const result = await apiBridge.backup.exportBackup(savePath)
       if (!result.success || !result.backupPath) {
         message.error({
           content: `Could not export the backup: ${result.error || 'Unknown error'}`,
@@ -699,7 +700,7 @@ const Projects: React.FC = () => {
 
   const deleteProject = async (id: number): Promise<void> => {
     try {
-      await window.api.projects.delete(id)
+      await apiBridge.projects.delete(id)
       message.success('Project deleted')
       void fetchProjects()
     } catch {
@@ -709,7 +710,7 @@ const Projects: React.FC = () => {
 
   const deleteSelectedProjects = async (): Promise<void> => {
     try {
-      await window.api.projects.bulkDelete(selectedRowKeys as number[])
+      await apiBridge.projects.bulkDelete(selectedRowKeys as number[])
       message.success(`${selectedRowKeys.length} projects deleted`)
       setSelectedRowKeys([])
       void fetchProjects()
@@ -866,16 +867,16 @@ const Projects: React.FC = () => {
 
       let projectId: number
       if (editingProject?.id) {
-        const updated = await window.api.projects.update(editingProject.id, normalizedValues)
+        const updated = await apiBridge.projects.update(editingProject.id, normalizedValues)
         if (!updated) {
           throw new Error('Project details could not be saved')
         }
         projectId = editingProject.id
       } else {
-        projectId = await window.api.projects.create(normalizedValues as Project)
+        projectId = await apiBridge.projects.create(normalizedValues as Project)
       }
 
-      const configsSaved = await window.api.projects.saveSectorPaymentConfigs(
+      const configsSaved = await apiBridge.projects.saveSectorPaymentConfigs(
         projectId,
         preparedSectorConfigs
       )
@@ -1683,7 +1684,7 @@ const Projects: React.FC = () => {
                               type="dashed" 
                               onClick={async () => {
                                 try {
-                                  const configs = await window.api.projects.getSectorPaymentConfigs(editingProject.id!)
+                                  const configs = await apiBridge.projects.getSectorPaymentConfigs(editingProject.id!)
                                   message.info(`${configs?.length || 0} sector payment rows found`)
                                 } catch (error) {
                                   console.error('[DEBUG] Manual fetch error:', error)

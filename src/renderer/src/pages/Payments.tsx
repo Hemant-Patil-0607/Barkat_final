@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import { apiBridge } from '../services/apiBridge'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
   Table,
@@ -44,6 +45,7 @@ import FilterPanel, {
   createSelectFilter
 } from '../components/shared/FilterPanel'
 import { useWorkingFinancialYear } from '../context/WorkingFinancialYearContext'
+import { useWorkingProject } from '../context/WorkingProjectContext'
 
 const { Title, Text } = Typography
 const { Option } = Select
@@ -78,6 +80,7 @@ interface BulkPaymentSharedValues {
 
 const Payments: React.FC = () => {
   const { workingFY } = useWorkingFinancialYear()
+  const { workingProjectId } = useWorkingProject()
   const navigate = useNavigate()
   const location = useLocation()
   const [payments, setPayments] = useState<Payment[]>([])
@@ -90,7 +93,6 @@ const Payments: React.FC = () => {
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false)
   const [bulkModalStep, setBulkModalStep] = useState<'config' | 'units'>('config')
   const [editingPayment, setEditingPayment] = useState<Payment | null>(null)
-  const [selectedProject, setSelectedProject] = useState<number | null>(null)
   const [selectedMode, setSelectedMode] = useState<string | null>(null)
 
   const defaultFY = workingFY
@@ -371,8 +373,8 @@ const Payments: React.FC = () => {
     setLoading(true)
     try {
       const [paymentsData, projectsData] = await Promise.all([
-        window.api.payments.getAll(),
-        window.api.projects.getAll()
+        apiBridge.payments.getAll(),
+        apiBridge.projects.getAll()
       ])
       setPayments(paymentsData)
       setProjects(projectsData)
@@ -393,8 +395,8 @@ const Payments: React.FC = () => {
     const loadReferenceData = async (): Promise<void> => {
       try {
         const [unitsData, lettersData] = await Promise.all([
-          window.api.units.getAll(),
-          window.api.letters.getAll()
+          apiBridge.units.getAll(),
+          apiBridge.letters.getAll()
         ])
         setUnits(unitsData)
         setLetters(lettersData)
@@ -452,9 +454,9 @@ const Payments: React.FC = () => {
   // Check if any filters are active
   const hasActiveFilters = useMemo(() => {
     return Boolean(
-      searchText || selectedProject !== null || selectedFY !== defaultFY || selectedMode !== null
+      searchText || workingProjectId !== null || selectedFY !== defaultFY || selectedMode !== null
     )
-  }, [searchText, selectedProject, selectedFY, selectedMode, defaultFY])
+  }, [searchText, workingProjectId, selectedFY, selectedMode, defaultFY])
 
   const paymentFilterFields = useMemo(
     () => [
@@ -462,30 +464,6 @@ const Payments: React.FC = () => {
         'searchText',
         'Search',
         'Search receipt, unit, owner, or project...'
-      ),
-      createSelectFilter(
-        'selectedProject',
-        'Project',
-        projects.flatMap((project) =>
-          project.id !== undefined
-            ? [
-                {
-                  value: project.id,
-                  label: project.project_code
-                    ? `${project.project_code} - ${project.name}`
-                    : project.name
-                }
-              ]
-            : []
-        ),
-        'Project',
-        {
-          emptyValue: null,
-          formatValue: (value) => {
-            const project = projects.find((item) => item.id === value)
-            return project?.name || ''
-          }
-        }
       ),
       createSelectFilter(
         'selectedFY',
@@ -519,20 +497,16 @@ const Payments: React.FC = () => {
   const paymentFilterValues = useMemo(
     () => ({
       searchText,
-      selectedProject,
       selectedFY,
       selectedMode
     }),
-    [searchText, selectedFY, selectedMode, selectedProject]
+    [searchText, selectedFY, selectedMode]
   )
 
   const handlePaymentFilterChange = useCallback((key: string, value: unknown) => {
     switch (key) {
       case 'searchText':
         setSearchText(typeof value === 'string' ? value : '')
-        break
-      case 'selectedProject':
-        setSelectedProject((value as number | null | undefined) ?? null)
         break
       case 'selectedFY':
         setSelectedFY((value as string | null | undefined) ?? defaultFY)
@@ -548,15 +522,14 @@ const Payments: React.FC = () => {
   // Clear all filters
   const clearAllFilters = useCallback(() => {
     setSearchText('')
-    setSelectedProject(null)
     setSelectedFY(defaultFY)
     setSelectedMode(null)
     setSelectedRowKeys([])
   }, [defaultFY])
 
   const selectedProjectName = useMemo(
-    () => projects.find((project) => project.id === selectedProject)?.name,
-    [projects, selectedProject]
+    () => projects.find((project) => project.id === workingProjectId)?.name,
+    [projects, workingProjectId]
   )
 
     const matchesPaymentFilters = useCallback(
@@ -569,14 +542,14 @@ const Payments: React.FC = () => {
           (payment.receipt_number || '').toLowerCase().includes(normalizedSearch) ||
           (payment.project_name || '').toLowerCase().includes(normalizedSearch)
         const matchProject =
-          !selectedProject ||
-          payment.project_id === selectedProject ||
+          !workingProjectId ||
+          payment.project_id === workingProjectId ||
         selectedProjectName === payment.project_name
       const matchMode = !selectedMode || payment.payment_mode === selectedMode
       const matchFY = !selectedFY || payment.financial_year === selectedFY
       return matchSearch && matchProject && matchMode && matchFY
     },
-    [searchText, selectedProject, selectedProjectName, selectedMode, selectedFY]
+    [searchText, workingProjectId, selectedProjectName, selectedMode, selectedFY]
   )
 
   // Calculate filtered payments count
@@ -724,7 +697,7 @@ const Payments: React.FC = () => {
       if (process.env.NODE_ENV === 'development') {
         console.log('Starting bulk payment creation', { count: validPayments.length })
       }
-      const result = await window.api.batch.createPayments(validPayments)
+      const result = await apiBridge.batch.createPayments(validPayments)
 
       if (result.successful === 0) {
         const firstError = result.results.find((entry) => entry.error)?.error
@@ -815,7 +788,7 @@ const Payments: React.FC = () => {
       
       if (editingPayment) {
         // Update existing payment
-        await window.api.payments.update(editingPayment.id!, normalizedPaymentData)
+        await apiBridge.payments.update(editingPayment.id!, normalizedPaymentData)
         message.success('Payment updated')
         setEditingPayment(null)
         setIsModalOpen(false)
@@ -833,7 +806,7 @@ const Payments: React.FC = () => {
           okText: 'Continue',
           cancelText: 'Edit Amount',
           onOk: async () => {
-            await window.api.payments.create(normalizedPaymentData)
+            await apiBridge.payments.create(normalizedPaymentData)
             setIsModalOpen(false)
             fetchData()
 
@@ -848,7 +821,7 @@ const Payments: React.FC = () => {
         return
       }
 
-      await window.api.payments.create(normalizedPaymentData)
+      await apiBridge.payments.create(normalizedPaymentData)
       setIsModalOpen(false)
       fetchData()
 
@@ -873,7 +846,7 @@ const Payments: React.FC = () => {
       cancelText: 'Cancel',
       onOk: async (): Promise<void> => {
         try {
-          await window.api.payments.delete(id)
+          await apiBridge.payments.delete(id)
           message.success('Payment deleted')
           fetchData()
         } catch (error) {
@@ -897,7 +870,7 @@ const Payments: React.FC = () => {
           if (process.env.NODE_ENV === 'development') {
             console.log('Starting bulk deletion', { count: selectedRowKeys.length })
           }
-          const result = await window.api.batch.deletePayments(selectedRowKeys as number[])
+          const result = await apiBridge.batch.deletePayments(selectedRowKeys as number[])
           if (process.env.NODE_ENV === 'development') {
             console.log('Bulk delete result', result)
           }
@@ -923,9 +896,9 @@ const Payments: React.FC = () => {
   const handlePrintReceipt = async (id: number): Promise<void> => {
     try {
       setLoading(true)
-      const pdfPath = await window.api.payments.generateReceiptPdf(id)
+      const pdfPath = await apiBridge.payments.generateReceiptPdf(id)
 
-      await window.api.shell.showItemInFolder(pdfPath)
+      await apiBridge.shell.showItemInFolder(pdfPath)
       message.success('Receipt ready')
     } catch (error) {
       console.error('Failed to generate receipt:', error)
@@ -962,7 +935,7 @@ const Payments: React.FC = () => {
 
   const handleOpenReceiptsFolder = useCallback(async (): Promise<void> => {
     try {
-      await window.api.shell.openOutputFolder('receipts')
+      await apiBridge.shell.openOutputFolder('receipts')
     } catch (error) {
       console.error('Failed to open receipts folder:', error)
       message.error('Could not open the receipts folder')
@@ -972,7 +945,7 @@ const Payments: React.FC = () => {
   const handleDownloadReceiptsZip = useCallback(async (): Promise<void> => {
     try {
       const timestamp = dayjs().format('YYYYMMDD_HHmmss')
-      const destinationPath = await window.api.dialog.saveFile({
+      const destinationPath = await apiBridge.dialog.saveFile({
         title: 'Save Receipts ZIP',
         defaultPath: `receipts_${timestamp}.zip`,
         filters: [{ name: 'ZIP Archive', extensions: ['zip'] }]
@@ -981,7 +954,7 @@ const Payments: React.FC = () => {
       if (!destinationPath) return
 
       message.loading({ content: 'Creating ZIP...', key: 'receipts_zip' })
-      const result = await window.api.shell.exportOutputZip('receipts', destinationPath)
+      const result = await apiBridge.shell.exportOutputZip('receipts', destinationPath)
       message.success({
         content: `Receipts ZIP saved with ${result.fileCount} PDF${result.fileCount !== 1 ? 's' : ''}`,
         key: 'receipts_zip'
@@ -998,7 +971,7 @@ const Payments: React.FC = () => {
       setReceiptProgress({ current: 0, total: paymentIds.length })
 
       try {
-        const { taskId } = (await window.api.worker.enqueueTask('batch-pdf', {
+        const { taskId } = (await apiBridge.worker.enqueueTask('batch-pdf', {
           mode: 'receipts',
           paymentIds
         })) as { taskId: string }
@@ -1006,7 +979,7 @@ const Payments: React.FC = () => {
 
         return await new Promise<{ generated: number; failed: number; files: string[] }>(
           (resolve, reject) => {
-            const unsubscribe = window.api.worker.onProgress((event) => {
+            const unsubscribe = apiBridge.worker.onProgress((event) => {
               const progressEvent = event as {
                 taskId?: string
                 type?: 'start' | 'progress' | 'complete' | 'error' | 'cancel'
@@ -1094,7 +1067,7 @@ const Payments: React.FC = () => {
           <span>
             {result.generated} receipt{result.generated !== 1 ? 's' : ''} generated.{' '}
             <a
-              onClick={() => window.api.shell.showItemInFolder(result.files[0])}
+              onClick={() => apiBridge.shell.showItemInFolder(result.files[0])}
               style={{ color: '#1890ff', cursor: 'pointer' }}
             >
               Open folder
@@ -1138,7 +1111,7 @@ const Payments: React.FC = () => {
         okType: 'danger',
         cancelText: 'Keep Running',
         onOk: async () => {
-          await window.api.worker.cancel(receiptTaskId)
+          await apiBridge.worker.cancel(receiptTaskId)
           setGeneratingReceipts(false)
           setReceiptProgress(null)
           setReceiptTaskId(null)

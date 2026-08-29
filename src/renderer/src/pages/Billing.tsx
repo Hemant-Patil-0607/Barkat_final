@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { apiBridge } from '../services/apiBridge'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
   Table,
@@ -62,6 +63,7 @@ import FilterPanel, {
   createSelectFilter
 } from '../components/shared/FilterPanel'
 import { useWorkingFinancialYear } from '../context/WorkingFinancialYearContext'
+import { useWorkingProject } from '../context/WorkingProjectContext'
 import ActionMenuButton from '../components/shared/ActionMenuButton'
 import { appMessage as message } from '../utils/appMessage'
 import { appNotification as notification } from '../utils/appNotification'
@@ -100,7 +102,8 @@ type BillingModalMode = 'create' | 'edit' | 'nextFy'
 
 const Billing: React.FC = () => {
   const { workingFY } = useWorkingFinancialYear()
-  const lettersApi = window.api.letters as typeof window.api.letters & {
+  const { workingProjectId } = useWorkingProject()
+  const lettersApi = apiBridge.letters as typeof apiBridge.letters & {
     getRecalculationContext: (id: number) => Promise<LetterRecalculationContext>
     recalculateFromCurrentRate: (id: number) => Promise<MaintenanceLetter>
   }
@@ -110,7 +113,6 @@ const Billing: React.FC = () => {
   const [loading, setLoading] = useState(false)
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [billingModalMode, setBillingModalMode] = useState<BillingModalMode>('create')
-  const [selectedProject, setSelectedProject] = useState<number | null>(null)
   const [selectedStatus, setSelectedStatus] = useState<string | null>(null)
 
   const defaultFY = workingFY
@@ -241,7 +243,7 @@ const Billing: React.FC = () => {
           .map((letter) => letter.id as number)
 
         const addOnGroups = await Promise.all(
-          previousYearLetterIds.map((letterId) => window.api.letters.getAddOns(letterId))
+          previousYearLetterIds.map((letterId) => apiBridge.letters.getAddOns(letterId))
         )
         const prevAddOns = addOnGroups.find((group) => group.length > 0)
 
@@ -273,9 +275,9 @@ const Billing: React.FC = () => {
     setLoading(true)
     try {
       const [lettersData, projectsData, paymentsData] = await Promise.all([
-        window.api.letters.getAll(),
-        window.api.projects.getAll(),
-        window.api.payments.getAll()
+        apiBridge.letters.getAll(),
+        apiBridge.projects.getAll(),
+        apiBridge.payments.getAll()
       ])
       setLetters(lettersData)
       setProjects(projectsData)
@@ -358,7 +360,7 @@ const Billing: React.FC = () => {
           Array.from(new Set(configuredLetterheads.map((item) => item.assetPath))).map(
             async (assetPath) => ({
               assetPath,
-              validation: await window.api.files.validateAssetFile(assetPath)
+              validation: await apiBridge.files.validateAssetFile(assetPath)
             })
           )
         )
@@ -413,7 +415,7 @@ const Billing: React.FC = () => {
       return
     }
     setUnitsLoading(true)
-    window.api.units
+    apiBridge.units
       .getByProject(batchProjectId)
       .then((data) => {
         setProjectUnits(data)
@@ -466,7 +468,7 @@ const Billing: React.FC = () => {
 
     let isCancelled = false
     setSetupSummaryLoading(true)
-    window.api.projects
+    apiBridge.projects
       .getSetupSummary(batchProjectId, batchFinancialYear)
       .then((summary) => {
         if (!isCancelled) {
@@ -500,7 +502,7 @@ const Billing: React.FC = () => {
 
     const syncDueDateFromRate = async (): Promise<void> => {
       try {
-        const rates = (await window.api.rates.getByProject(batchProjectId)).filter(
+        const rates = (await apiBridge.rates.getByProject(batchProjectId)).filter(
           (rate: MaintenanceRate) => rate.financial_year === batchFinancialYear
         )
 
@@ -515,7 +517,7 @@ const Billing: React.FC = () => {
           rates
             .filter((rate) => rate.id)
             .map(async (rate) => ({
-              slabs: await window.api.rates.getSlabs(rate.id as number)
+              slabs: await apiBridge.rates.getSlabs(rate.id as number)
             }))
         )
 
@@ -610,7 +612,7 @@ const Billing: React.FC = () => {
     // Apply all current filters first, then calculate status counts
     const currentlyFilteredLetters = letters.filter((letter) => {
       const normalizedSearch = searchText.toLowerCase()
-      const matchProject = !selectedProject || letter.project_id === selectedProject
+      const matchProject = !workingProjectId || letter.project_id === workingProjectId
       const matchYear = !selectedYear || letter.financial_year === selectedYear
       const matchSearch =
         !searchText ||
@@ -630,20 +632,20 @@ const Billing: React.FC = () => {
     const overdue = currentlyFilteredLetters.filter((l) => getDisplayStatus(l) === 'Overdue').length
 
     return { generated, modified, pending, paid, overdue }
-  }, [letters, selectedProject, selectedYear, searchText, selectedUnitType, getDisplayStatus])
+  }, [letters, workingProjectId, selectedYear, searchText, selectedUnitType, getDisplayStatus])
 
   // Check if any filters are active
   const hasActiveFilters = useMemo(() => {
     return Boolean(
       searchText ||
-      selectedProject !== null ||
+      workingProjectId !== null ||
       selectedYear !== defaultFY ||
       selectedStatus !== null ||
       (selectedUnitType !== null && selectedUnitType !== 'All')
     )
   }, [
     searchText,
-    selectedProject,
+    workingProjectId,
     selectedYear,
     selectedStatus,
     selectedUnitType,
@@ -653,7 +655,6 @@ const Billing: React.FC = () => {
   // Clear all filters
   const clearAllFilters = useCallback(() => {
     setSearchText('')
-    setSelectedProject(null)
     setSelectedYear(defaultFY)
     setSelectedStatus(null)
     setSelectedUnitType('All')
@@ -767,7 +768,7 @@ const Billing: React.FC = () => {
 
   const ensureProjectReadyForLetters = useCallback(
     async (projectId: number, financialYear: string): Promise<boolean> => {
-      const summary = await window.api.projects.getSetupSummary(projectId, financialYear)
+      const summary = await apiBridge.projects.getSetupSummary(projectId, financialYear)
       setProjectSetupSummary(summary)
       if (!summary.ready_for_letters) {
         showProjectSetupBlockingModal(summary, projectId)
@@ -783,8 +784,8 @@ const Billing: React.FC = () => {
     try {
       setAddOnsModalLoading(true)
       const [data, calculation] = await Promise.all([
-        window.api.letters.getAddOns(record.id),
-        window.api.detailedLetters.generateLetter(
+        apiBridge.letters.getAddOns(record.id),
+        apiBridge.detailedLetters.generateLetter(
           record.project_id,
           record.unit_id,
           record.financial_year
@@ -854,7 +855,7 @@ const Billing: React.FC = () => {
           const dueDate = values.due_date.format('YYYY-MM-DD')
           const addOns = values.add_ons || []
 
-          const success = await window.api.letters.update(currentLetter.id, {
+          const success = await apiBridge.letters.update(currentLetter.id, {
             due_date: dueDate,
             status: 'Modified'
           })
@@ -864,7 +865,7 @@ const Billing: React.FC = () => {
             return
           }
 
-          const existingAddons = await window.api.letters.getAddOns(currentLetter.id)
+          const existingAddons: Array<{ id: number; addon_name: string; addon_amount: number; remarks?: string }> = await apiBridge.letters.getAddOns(currentLetter.id)
           type EditableAddon = {
             id?: number
             addon_name: string
@@ -880,7 +881,7 @@ const Billing: React.FC = () => {
           for (const existingAddon of existingAddons) {
             const stillExists = newAddons.some((newAddOn) => newAddOn.id === existingAddon.id)
             if (!stillExists) {
-              await window.api.letters.deleteAddOn(existingAddon.id)
+              await apiBridge.letters.deleteAddOn(existingAddon.id)
             }
           }
 
@@ -897,10 +898,10 @@ const Billing: React.FC = () => {
             }
 
             if (existingAddon?.id) {
-              await window.api.letters.deleteAddOn(existingAddon.id)
+              await apiBridge.letters.deleteAddOn(existingAddon.id)
             }
 
-            await window.api.letters.addAddOn({
+            await apiBridge.letters.addAddOn({
               unit_id: currentLetter.unit_id,
               financial_year: currentLetter.financial_year,
               addon_name: newAddon.addon_name,
@@ -910,7 +911,7 @@ const Billing: React.FC = () => {
           }
 
           try {
-            await window.api.letters.generatePdf(currentLetter.id)
+            await apiBridge.letters.generatePdf(currentLetter.id)
           } catch (pdfError) {
             if (process.env.NODE_ENV === 'development') {
               console.warn('Failed to regenerate PDF:', pdfError)
@@ -930,7 +931,7 @@ const Billing: React.FC = () => {
           const isReady = await ensureProjectReadyForLetters(currentLetter.project_id, batchFinancialYear)
           if (!isReady) return
 
-          const batchResult = await window.api.letters.createBatch({
+          const batchResult = await apiBridge.letters.createBatch({
             projectId: currentLetter.project_id,
             unitIds: [currentLetter.unit_id],
             financialYear: batchFinancialYear,
@@ -967,7 +968,7 @@ const Billing: React.FC = () => {
             return
           }
 
-          const batchResult = await window.api.letters.createBatch({
+          const batchResult = await apiBridge.letters.createBatch({
             projectId: project_id,
             unitIds: effectiveUnitIds,
             financialYear: financial_year,
@@ -998,7 +999,7 @@ const Billing: React.FC = () => {
           const projectId = (form.getFieldValue('project_id') as number | undefined) ?? batchProjectId ?? currentLetter?.project_id
           const financialYear = (form.getFieldValue('financial_year') as string | undefined) ?? batchFinancialYear ?? currentLetter?.financial_year
           if (projectId && financialYear) {
-            const summary = await window.api.projects.getSetupSummary(projectId, financialYear)
+            const summary = await apiBridge.projects.getSetupSummary(projectId, financialYear)
             setProjectSetupSummary(summary)
             showProjectSetupBlockingModal(summary, projectId)
             return
@@ -1033,7 +1034,7 @@ const Billing: React.FC = () => {
     try {
       await warnAboutMissingLetterheads([id])
       message.loading({ content: 'Generating letter...', key: 'pdf_gen' })
-      const path = await window.api.letters.generatePdf(id)
+      const path = await apiBridge.letters.generatePdf(id)
 
       message.success({ content: 'Maintenance letter ready', key: 'pdf_gen' })
       notification.success({
@@ -1044,7 +1045,7 @@ const Billing: React.FC = () => {
             type="primary"
             size="small"
             icon={<FolderOpenOutlined />}
-            onClick={() => window.api.shell.showItemInFolder(path)}
+            onClick={() => apiBridge.shell.showItemInFolder(path)}
           >
             Show in Folder
           </Button>
@@ -1060,7 +1061,7 @@ const Billing: React.FC = () => {
 
   const handleOpenLettersFolder = useCallback(async (): Promise<void> => {
     try {
-      await window.api.shell.openOutputFolder('maintenance-letters')
+      await apiBridge.shell.openOutputFolder('maintenance-letters')
     } catch {
       message.error('Could not open the letters folder')
     }
@@ -1069,7 +1070,7 @@ const Billing: React.FC = () => {
   const handleDownloadLettersZip = useCallback(async (): Promise<void> => {
     try {
       const timestamp = dayjs().format('YYYYMMDD_HHmmss')
-      const destinationPath = await window.api.dialog.saveFile({
+      const destinationPath = await apiBridge.dialog.saveFile({
         title: 'Save Letters ZIP',
         defaultPath: `maintenance_letters_${timestamp}.zip`,
         filters: [{ name: 'ZIP Archive', extensions: ['zip'] }]
@@ -1078,7 +1079,7 @@ const Billing: React.FC = () => {
       if (!destinationPath) return
 
       message.loading({ content: 'Creating ZIP...', key: 'letters_zip' })
-      const result = await window.api.shell.exportOutputZip('maintenance-letters', destinationPath)
+      const result = await apiBridge.shell.exportOutputZip('maintenance-letters', destinationPath)
       message.success({
         content: `Letters ZIP saved with ${result.fileCount} PDF${result.fileCount !== 1 ? 's' : ''}`,
         key: 'letters_zip'
@@ -1094,7 +1095,7 @@ const Billing: React.FC = () => {
     try {
       message.loading({ content: 'Loading letter...', key: 'letter_edit' })
       
-      const addOns = await window.api.letters.getAddOns(record.id)
+      const addOns = await apiBridge.letters.getAddOns(record.id)
       
       // Prepare form values before opening modal
       const formValues = {
@@ -1145,7 +1146,7 @@ const Billing: React.FC = () => {
 
     try {
       message.loading({ content: 'Preparing next FY letter...', key: 'letter_next_fy' })
-      const addOns = await window.api.letters.getAddOns(record.id)
+      const addOns = await apiBridge.letters.getAddOns(record.id)
 
       const formValues = {
         letter_date: dayjs(),
@@ -1232,7 +1233,7 @@ const Billing: React.FC = () => {
           try {
             await lettersApi.recalculateFromCurrentRate(record.id as number)
             try {
-              await window.api.letters.generatePdf(record.id as number)
+              await apiBridge.letters.generatePdf(record.id as number)
             } catch (pdfError) {
               if (process.env.NODE_ENV === 'development') {
                 console.warn('Failed to regenerate PDF after recalculation:', pdfError)
@@ -1240,7 +1241,7 @@ const Billing: React.FC = () => {
             }
 
             if (currentLetter?.id === record.id) {
-              const refreshedLetter = await window.api.letters.getById(record.id as number)
+              const refreshedLetter = await apiBridge.letters.getById(record.id as number)
               if (refreshedLetter) {
                 setCurrentLetter(refreshedLetter)
               }
@@ -1289,14 +1290,14 @@ const Billing: React.FC = () => {
       completed: []
     })
 
-    const { taskId } = (await window.api.worker.enqueueTask('batch-pdf', {
+    const { taskId } = (await apiBridge.worker.enqueueTask('batch-pdf', {
       mode: 'letters',
       letterIds
     })) as { taskId: string }
     setBatchPdfTaskId(taskId)
 
     await new Promise<void>((resolve, reject) => {
-      const unsubscribe = window.api.worker.onProgress((event) => {
+      const unsubscribe = apiBridge.worker.onProgress((event) => {
         const progressEvent = event as {
           taskId?: string
           type?: 'start' | 'progress' | 'complete' | 'error' | 'cancel'
@@ -1387,9 +1388,9 @@ const Billing: React.FC = () => {
                 icon={<FolderOpenOutlined />}
                 onClick={() => {
                   if (firstSuccessPath) {
-                    void window.api.shell.showItemInFolder(firstSuccessPath)
+                    void apiBridge.shell.showItemInFolder(firstSuccessPath)
                   } else {
-                    void window.api.shell.openOutputFolder('maintenance-letters')
+                    void apiBridge.shell.openOutputFolder('maintenance-letters')
                   }
                 }}
               >
@@ -1460,7 +1461,7 @@ const Billing: React.FC = () => {
         okType: 'danger',
         cancelText: 'Keep Running',
         onOk: async () => {
-          await window.api.worker.cancel(batchPdfTaskId)
+          await apiBridge.worker.cancel(batchPdfTaskId)
           setGeneratingPdf(false)
           setBatchPdfTaskId(null)
           message.info(`PDF generation stopped after ${pdfProgress.current} letters`)
@@ -1481,7 +1482,7 @@ const Billing: React.FC = () => {
       okType: 'danger',
       cancelText: 'Cancel',
       onOk: async () => {
-        await window.api.letters.delete(id)
+        await apiBridge.letters.delete(id)
         message.success('Maintenance letter deleted')
         fetchData()
       }
@@ -1498,7 +1499,7 @@ const Billing: React.FC = () => {
       onOk: async () => {
         setLoading(true)
         try {
-          await window.api.letters.bulkDelete(selectedRowKeys as number[])
+          await apiBridge.letters.bulkDelete(selectedRowKeys as number[])
           message.success(`${selectedRowKeys.length} maintenance letters deleted`)
           fetchData()
           setSelectedRowKeys([])
@@ -1513,7 +1514,7 @@ const Billing: React.FC = () => {
 
   const filteredLetters = letters.filter((letter) => {
     const normalizedSearch = searchText.toLowerCase()
-    const matchProject = !selectedProject || letter.project_id === selectedProject
+    const matchProject = !workingProjectId || letter.project_id === workingProjectId
     const matchYear = !selectedYear || letter.financial_year === selectedYear
     const matchSearch =
       !searchText ||
@@ -1642,30 +1643,6 @@ const Billing: React.FC = () => {
     () => [
       createSearchFilter('searchText', 'Search', 'Search unit, owner, or project...'),
       createSelectFilter(
-        'selectedProject',
-        'Project',
-        projects.flatMap((project) =>
-          project.id !== undefined
-            ? [
-                {
-                  value: project.id,
-                  label: project.project_code
-                    ? `${project.project_code} - ${project.name}`
-                    : project.name
-                }
-              ]
-            : []
-        ),
-        'Project',
-        {
-          emptyValue: null,
-          formatValue: (value) => {
-            const project = projects.find((item) => item.id === value)
-            return project?.name || ''
-          }
-        }
-      ),
-      createSelectFilter(
         'selectedYear',
         'Year',
         uniqueYears.map((year) => ({ value: year, label: year })),
@@ -1690,27 +1667,23 @@ const Billing: React.FC = () => {
         }
       ),
     ],
-    [billingStatusOptions, defaultFY, projects, uniqueYears]
+    [billingStatusOptions, defaultFY, uniqueYears]
   )
 
   const billingFilterValues = useMemo(
     () => ({
       searchText,
-      selectedProject,
       selectedYear,
       selectedStatus,
       selectedUnitType
     }),
-    [searchText, selectedProject, selectedStatus, selectedUnitType, selectedYear]
+    [searchText, selectedStatus, selectedUnitType, selectedYear]
   )
 
   const handleBillingFilterChange = useCallback((key: string, value: unknown) => {
     switch (key) {
       case 'searchText':
         setSearchText(typeof value === 'string' ? value : '')
-        break
-      case 'selectedProject':
-        setSelectedProject((value as number | null | undefined) ?? null)
         break
       case 'selectedYear':
         setSelectedYear((value as string | null | undefined) ?? defaultFY)

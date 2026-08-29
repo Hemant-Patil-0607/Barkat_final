@@ -63,7 +63,28 @@ router.put('/:id/charges-config', requirePermission('projects:write'), async (re
 
 // Dashboard stats
 router.get('/stats/dashboard', requirePermission('dashboard:read'), async (req, res, next) => {
-  try { res.json(await projectService.getDashboardStats(req.user!.projectIds)) } catch (e) { next(e) }
+  try {
+    const filters: { financialYear?: string; unitType?: string; status?: string } = {}
+    if (req.query.financialYear) filters.financialYear = String(req.query.financialYear)
+    if (req.query.unitType) filters.unitType = String(req.query.unitType)
+    if (req.query.status) filters.status = String(req.query.status)
+    res.json(await projectService.getDashboardStats(req.user!.projectIds, filters))
+  } catch (e) { next(e) }
+})
+
+// Setup summaries
+router.get('/setup-summaries', requirePermission('projects:read'), async (req, res, next) => {
+  try {
+    const fy = req.query.financialYear ? String(req.query.financialYear) : undefined
+    res.json(await projectService.getSetupSummaries(req.user!.projectIds, fy))
+  } catch (e) { next(e) }
+})
+
+router.get('/:id/setup-summary', requirePermission('projects:read'), async (req, res, next) => {
+  try {
+    const fy = req.query.financialYear ? String(req.query.financialYear) : undefined
+    res.json(await projectService.getSetupSummary(Number(req.params.id), fy, req.user!.projectIds))
+  } catch (e) { next(e) }
 })
 
 export default router

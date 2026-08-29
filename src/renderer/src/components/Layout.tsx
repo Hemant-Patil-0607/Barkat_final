@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
-import { Layout as AntLayout, Menu, theme, Drawer, Button } from 'antd'
+import { Layout as AntLayout, Menu, theme, Drawer, Button, Tag, Typography, Select } from 'antd'
 import {
   DashboardOutlined,
   HomeOutlined,
@@ -14,6 +14,10 @@ import {
   MenuUnfoldOutlined
 } from '@ant-design/icons'
 import { useNavigate, useLocation } from 'react-router-dom'
+import { useAuth } from '../context/AuthContext'
+import { useWorkingProject } from '../context/WorkingProjectContext'
+import { isCloudMode } from '../services/apiClient'
+import { apiBridge } from '../services/apiBridge'
 import BreadcrumbNavigation from './BreadcrumbNavigation'
 
 const { Sider, Content, Header } = AntLayout
@@ -59,9 +63,28 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
   const [isSmallMobile, setIsSmallMobile] = useState(window.innerWidth < 480)
   const navigate = useNavigate()
   const location = useLocation()
+  const { hasPermission, user } = useAuth()
+  const { workingProjectId, setWorkingProjectId } = useWorkingProject()
+  const [projects, setProjects] = useState<Array<{ id: number; name: string }>>([])
   const {
     token: { colorBgContainer }
   } = theme.useToken()
+
+  // Fetch projects for the society selector (cloud mode only)
+  useEffect(() => {
+    if (!isCloudMode()) return
+    let cancelled = false
+    apiBridge.projects.getAll().then((data) => {
+      if (cancelled) return
+      const list = (data as unknown as Array<{ id: number; name: string }>).map((p) => ({ id: p.id, name: p.name }))
+      setProjects(list)
+      // Auto-select first project if none selected
+      if (workingProjectId === null && list.length > 0) {
+        setWorkingProjectId(list[0].id)
+      }
+    }).catch(() => { /* ignore */ })
+    return () => { cancelled = true }
+  }, [])
 
   const routeMeta = useMemo(() => {
     const routes: Record<string, { title: string }> = {
@@ -101,50 +124,63 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
   const mobileSidebarWidth = isSmallMobile ? 256 : 304
   const mainContentWidth = isMobile ? '100%' : `calc(100% - ${contentOffset}px)`
 
-  const menuItems = [
+  const allMenuItems = [
     {
       key: '/',
       icon: <DashboardOutlined />,
       label: 'Dashboard',
-      title: 'Dashboard'
+      title: 'Dashboard',
+      permission: 'dashboard:read',
     },
     {
       key: '/projects',
       icon: <HomeOutlined />,
       label: 'Projects',
-      title: 'Projects'
+      title: 'Projects',
+      permission: 'projects:read',
     },
     {
       key: '/units',
       icon: <UserOutlined />,
       label: 'Units',
-      title: 'Units'
+      title: 'Units',
+      permission: 'units:read',
     },
     {
       key: '/billing',
       icon: <FileTextOutlined />,
       label: 'Maintenance Letters',
-      title: 'Maintenance Letters'
+      title: 'Maintenance Letters',
+      permission: 'letters:read',
     },
     {
       key: '/payments',
       icon: <WalletOutlined />,
       label: 'Payments & Receipts',
-      title: 'Payments & Receipts'
+      title: 'Payments & Receipts',
+      permission: 'payments:read',
     },
     {
       key: '/reports',
       icon: <BarChartOutlined />,
       label: 'Reports',
-      title: 'Reports'
+      title: 'Reports',
+      permission: 'reports:read',
     },
     {
       key: '/settings',
       icon: <SettingOutlined />,
       label: 'Settings',
-      title: 'Settings'
-    }
+      title: 'Settings',
+      permission: 'settings:read',
+    },
   ]
+
+  // In cloud mode, filter by user permissions. In offline mode, show all.
+  const menuItems = useMemo(() => {
+    if (!isCloudMode()) return allMenuItems
+    return allMenuItems.filter((item) => hasPermission(item.permission))
+  }, [hasPermission])
 
   // Debounced resize handler for performance
   const handleResize = useDebounce(() => {
@@ -213,6 +249,28 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
         aria-label="Primary navigation"
         onClick={({ key }) => handleMenuClick(key)}
       />
+      {isCloudMode() && user && !isMobile && !collapsed && (
+        <div style={{
+          position: 'absolute',
+          bottom: 0,
+          left: 0,
+          right: 0,
+          padding: '12px 16px',
+          borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+          background: 'rgba(0, 0, 0, 0.15)',
+        }}>
+          <Typography.Text style={{ color: 'rgba(255,255,255,0.85)', fontSize: 13, display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {user.name || user.email}
+          </Typography.Text>
+          <div style={{ marginTop: 4 }}>
+            {user.roles.map((r) => (
+              <Tag key={r} color="green" style={{ fontSize: 11, margin: 0, marginRight: 4 }}>
+                {r.replace(/_/g, ' ')}
+              </Tag>
+            ))}
+          </div>
+        </div>
+      )}
     </>
   )
 
@@ -322,6 +380,22 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
               <span className="app-shell-header-title">{routeMeta.title}</span>
             </div>
           </div>
+          {!isMobile && isCloudMode() && projects.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginRight: 12 }}>
+              <Select
+                style={{ minWidth: 200 }}
+                placeholder="Select Society"
+                value={workingProjectId}
+                onChange={(val) => setWorkingProjectId(val)}
+                options={projects.map((p) => ({ label: p.name, value: p.id }))}
+                showSearch
+                filterOption={(input, option) =>
+                  (option?.label as string)?.toLowerCase().includes(input.toLowerCase()) ?? false
+                }
+                size="middle"
+              />
+            </div>
+          )}
           {!isMobile && (
             <div className="app-shell-header-status" aria-label="Workspace active" title="Workspace active">
               <span className="app-shell-status-dot" />

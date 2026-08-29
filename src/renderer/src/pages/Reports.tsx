@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { apiBridge } from '../services/apiBridge'
 import { useNavigate } from 'react-router-dom'
 import {
   Card,
@@ -31,6 +32,7 @@ import {
   FinancialReportRow as PivotData
 } from '@preload/types'
 import { showCompletionWithNextStep } from '../utils/workflowGuidance'
+import { useWorkingProject } from '../context/WorkingProjectContext'
 import FilterPanel, {
   createRangeFilter,
   createSearchFilter,
@@ -41,8 +43,8 @@ const { Title, Text } = Typography
 
 const Reports: React.FC = () => {
   const navigate = useNavigate()
+  const { workingProjectId } = useWorkingProject()
   const [projects, setProjects] = useState<Project[]>([])
-  const [selectedProject, setSelectedProject] = useState<number | null>(null)
   const [selectedUnitType, setSelectedUnitType] = useState<string | null>(null)
   const [selectedStatus, setSelectedStatus] = useState<string | null>(null)
   const [outstandingRange, setOutstandingRange] = useState<[number | null, number | null]>([
@@ -68,8 +70,8 @@ const Reports: React.FC = () => {
   const hasLoadedReportRef = useRef(false)
 
   const selectedProjectRecord = useMemo(
-    () => projects.find((project) => project.id === selectedProject) || null,
-    [projects, selectedProject]
+    () => projects.find((project) => project.id === workingProjectId) || null,
+    [projects, workingProjectId]
   )
 
   // Handle screen resize for responsive columns
@@ -82,7 +84,7 @@ const Reports: React.FC = () => {
   useEffect(() => {
     const fetchProjects = async (): Promise<void> => {
       try {
-        const allProjects = await window.api.projects.getAll()
+        const allProjects = await apiBridge.projects.getAll()
         setProjects(allProjects)
       } catch (error) {
         console.error('Failed to load projects:', error)
@@ -108,30 +110,6 @@ const Reports: React.FC = () => {
   const reportFilterFields = useMemo(
     () => [
       createSearchFilter('searchText', 'Search', 'Search unit, owner, or project...'),
-      createSelectFilter(
-        'selectedProject',
-        'Project',
-        projects.flatMap((project) =>
-          project.id !== undefined
-            ? [
-                {
-                  value: project.id,
-                  label: project.project_code
-                    ? `${project.project_code} - ${project.name}`
-                    : project.name
-                }
-              ]
-            : []
-        ),
-        'Project',
-        {
-          emptyValue: null,
-          formatValue: (value) => {
-            const project = projects.find((item) => item.id === value)
-            return project?.name || ''
-          }
-        }
-      ),
       createSelectFilter(
         'selectedStatus',
         'Status',
@@ -170,7 +148,6 @@ const Reports: React.FC = () => {
 
   const reportFilterValues = useMemo(
     () => ({
-      selectedProject,
       selectedStatus,
       selectedUnitType,
       searchText,
@@ -178,7 +155,6 @@ const Reports: React.FC = () => {
     }),
     [
       searchText,
-      selectedProject,
       selectedUnitType,
       selectedStatus,
       outstandingRange
@@ -187,9 +163,6 @@ const Reports: React.FC = () => {
 
   const handleReportFilterChange = useCallback((key: string, value: unknown) => {
     switch (key) {
-      case 'selectedProject':
-        setSelectedProject((value as number | null | undefined) ?? null)
-        break
       case 'selectedStatus':
         setSelectedStatus((value as string | null | undefined) ?? null)
         break
@@ -216,7 +189,7 @@ const Reports: React.FC = () => {
   const hasActiveFilters = useMemo(() => {
     return Boolean(
       searchText ||
-      selectedProject !== null ||
+      workingProjectId !== null ||
       selectedUnitType !== null ||
       selectedStatus !== null ||
       outstandingRange[0] !== null ||
@@ -224,7 +197,7 @@ const Reports: React.FC = () => {
     )
   }, [
     searchText,
-    selectedProject,
+    workingProjectId,
     selectedUnitType,
     selectedStatus,
     outstandingRange
@@ -233,7 +206,6 @@ const Reports: React.FC = () => {
   // Clear all filters
   const clearAllFilters = useCallback(() => {
     setSearchText('')
-    setSelectedProject(null)
     setSelectedUnitType(null)
     setSelectedStatus(null)
     setOutstandingRange([null, null])
@@ -250,8 +222,8 @@ const Reports: React.FC = () => {
         selectedStatus,
         outstandingRange
       }
-      const reportSummary = await window.api.reports.getFinancialSummary(
-        selectedProject || undefined,
+      const reportSummary = await apiBridge.reports.getFinancialSummary(
+        workingProjectId || undefined,
         filters
       )
 
@@ -266,7 +238,7 @@ const Reports: React.FC = () => {
       setLoading(false)
       hasLoadedReportRef.current = true
     }
-  }, [outstandingRange, searchText, selectedProject, selectedStatus, selectedUnitType])
+  }, [outstandingRange, searchText, workingProjectId, selectedStatus, selectedUnitType])
 
   useEffect(() => {
     fetchData()
@@ -293,7 +265,7 @@ const Reports: React.FC = () => {
       }
     }
 
-    const savePath = await window.api.dialog.saveFile({
+    const savePath = await apiBridge.dialog.saveFile({
       title: 'Save Financial Report',
       defaultPath: `${filename}.xlsx`,
       filters: [
@@ -317,7 +289,7 @@ const Reports: React.FC = () => {
           duration: 0
         })
 
-        const exportedPath = await window.api.reports.exportFinancialReportExcel({
+        const exportedPath = await apiBridge.reports.exportFinancialReportExcel({
           savePath,
           rows: pivotData,
           years,
@@ -337,7 +309,7 @@ const Reports: React.FC = () => {
           key: 'report_export'
         })
 
-        await window.api.shell.showItemInFolder(exportedPath.savePath)
+        await apiBridge.shell.showItemInFolder(exportedPath.savePath)
 
       // Show completion notification using utility
       showCompletionWithNextStep(

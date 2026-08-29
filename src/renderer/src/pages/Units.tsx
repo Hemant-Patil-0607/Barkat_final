@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import { apiBridge } from '../services/apiBridge'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
   Table,
@@ -28,6 +29,7 @@ import { Unit, Project } from '@preload/types'
 import { UNIT_TYPES, UNIT_TYPE_COLORS } from '../constants/unitTypes'
 import { appMessage as message } from '../utils/appMessage'
 import ActionMenuButton from '../components/shared/ActionMenuButton'
+import { useWorkingProject } from '../context/WorkingProjectContext'
 import FilterPanel, {
   createRangeFilter,
   createSearchFilter,
@@ -38,10 +40,10 @@ const { Title, Text } = Typography
 const { Option } = Select
 
 const Units: React.FC = () => {
+  const { workingProjectId } = useWorkingProject()
   const [units, setUnits] = useState<Unit[]>([])
   const [filteredUnits, setFilteredUnits] = useState<Unit[]>([])
   const [searchText, setSearchText] = useState('')
-  const [selectedProject, setSelectedProject] = useState<number | null>(null)
   const [selectedUnitType, setSelectedUnitType] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState<string | null>(null)
   const [areaRange, setAreaRange] = useState<[number | null, number | null]>([null, null])
@@ -61,48 +63,17 @@ const Units: React.FC = () => {
   const hasActiveFilters = useMemo(() => {
     return Boolean(
       searchText ||
-      selectedProject ||
+      workingProjectId ||
       selectedUnitType ||
       statusFilter ||
       areaRange[0] !== null ||
       areaRange[1] !== null
     )
-  }, [searchText, selectedProject, selectedUnitType, statusFilter, areaRange])
-
-  // Find project name by ID
-  const getProjectNameById = useCallback(
-    (id: number | null) => {
-      if (!id) return ''
-      const project = projects.find((p) => p.id === id)
-      return project ? `${project.project_code || 'PRJ'} - ${project.name}` : ''
-    },
-    [projects]
-  )
+  }, [workingProjectId, selectedUnitType, statusFilter, areaRange])
 
   const unitFilterFields = useMemo(
     () => [
       createSearchFilter('searchText', 'Search', 'Search unit number or owner...'),
-      createSelectFilter(
-        'selectedProject',
-        'Project',
-        projects.flatMap((project) =>
-          project.id !== undefined
-            ? [
-                {
-                  value: project.id,
-                  label: project.project_code
-                    ? `${project.project_code} - ${project.name}`
-                    : project.name
-                }
-              ]
-            : []
-        ),
-        'Project',
-        {
-          emptyValue: null,
-          formatValue: (value) => getProjectNameById((value as number | null) ?? null)
-        }
-      ),
       createSelectFilter(
         'statusFilter',
         'Status',
@@ -136,27 +107,23 @@ const Units: React.FC = () => {
         }
       })
     ],
-    [getProjectNameById, projects]
+    []
   )
 
   const unitFilterValues = useMemo(
     () => ({
       searchText,
-      selectedProject,
       statusFilter,
       selectedUnitType,
       areaRange
     }),
-    [areaRange, searchText, selectedProject, selectedUnitType, statusFilter]
+    [areaRange, searchText, selectedUnitType, statusFilter]
   )
 
   const handleUnitFilterChange = useCallback((key: string, value: unknown) => {
     switch (key) {
       case 'searchText':
         setSearchText(typeof value === 'string' ? value : '')
-        break
-      case 'selectedProject':
-        setSelectedProject((value as number | null | undefined) ?? null)
         break
       case 'statusFilter':
         setStatusFilter((value as string | null | undefined) ?? null)
@@ -188,7 +155,6 @@ const Units: React.FC = () => {
   // Clear all filters
   const clearAllFilters = useCallback(() => {
     setSearchText('')
-    setSelectedProject(null)
     setSelectedUnitType(null)
     setStatusFilter(null)
     setAreaRange([null, null])
@@ -199,8 +165,8 @@ const Units: React.FC = () => {
     setLoading(true)
     try {
       const [unitsData, projectsData] = await Promise.all([
-        window.api.units.getAll(),
-        window.api.projects.getAll()
+        apiBridge.units.getAll(),
+        apiBridge.projects.getAll()
       ])
       setUnits(unitsData)
       setFilteredUnits(unitsData)
@@ -225,8 +191,7 @@ const Units: React.FC = () => {
       (Number.isFinite(queryProjectId) && queryProjectId > 0 ? queryProjectId : undefined)
 
     if (projectIdFromRoute) {
-      setSelectedProject(projectIdFromRoute)
-      // Clear route state so refresh does not re-trigger banner messages in future extensions.
+      // Route-based project selection is now handled via global working project context
       window.history.replaceState({}, document.title)
     }
   }, [location])
@@ -237,7 +202,7 @@ const Units: React.FC = () => {
         unit.unit_number.toLowerCase().includes(searchText.toLowerCase()) ||
         unit.owner_name.toLowerCase().includes(searchText.toLowerCase()) ||
         (unit.email || '').toLowerCase().includes(searchText.toLowerCase())
-      const matchProject = !selectedProject || unit.project_id === selectedProject
+      const matchProject = !workingProjectId || unit.project_id === workingProjectId
       const matchType = !selectedUnitType || unit.unit_type === selectedUnitType
       const matchStatus = !statusFilter || unit.status === statusFilter
       const matchMinArea = areaRange[0] === null || unit.area_sqft >= areaRange[0]
@@ -246,7 +211,7 @@ const Units: React.FC = () => {
       return matchSearch && matchProject && matchType && matchStatus && matchMinArea && matchMaxArea
     })
     setFilteredUnits(filtered)
-  }, [searchText, selectedProject, selectedUnitType, statusFilter, areaRange, units])
+  }, [searchText, workingProjectId, selectedUnitType, statusFilter, areaRange, units])
 
   const handleAdd = (): void => {
     setEditingUnit(null)
@@ -270,7 +235,7 @@ const Units: React.FC = () => {
       onOk: async () => {
         setLoading(true)
         try {
-          await window.api.units.delete(id)
+          await apiBridge.units.delete(id)
           message.success('Unit deleted')
           fetchData()
         } catch {
@@ -293,7 +258,7 @@ const Units: React.FC = () => {
       onOk: async () => {
         setLoading(true)
         try {
-          await window.api.units.bulkDelete(selectedRowKeys as number[])
+          await apiBridge.units.bulkDelete(selectedRowKeys as number[])
           setSelectedRowKeys([])
           message.success(`${selectedRowKeys.length} units deleted`)
           void fetchData()
@@ -318,9 +283,9 @@ const Units: React.FC = () => {
             .toUpperCase() || undefined
       }
       if (editingUnit?.id) {
-        await window.api.units.update(editingUnit.id, payload)
+        await apiBridge.units.update(editingUnit.id, payload)
       } else {
-        await window.api.units.create(payload)
+        await apiBridge.units.create(payload)
       }
       setIsModalOpen(false)
       fetchData()
@@ -626,7 +591,7 @@ const Units: React.FC = () => {
           initialValues={{ 
             unit_type: 'Bungalow', 
             status: 'Sold', 
-            project_id: selectedProject || undefined
+            project_id: workingProjectId || undefined
           }}
         >
           {/* ── Project & Identity ── */}

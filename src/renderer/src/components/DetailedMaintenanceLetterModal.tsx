@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import { apiBridge } from '../services/apiBridge'
 import {
   Modal,
   Form,
@@ -75,8 +76,8 @@ const DetailedMaintenanceLetterModal: React.FC<DetailedMaintenanceLetterModalPro
     const loadFinancialYears = async (): Promise<void> => {
       try {
         const [rates, letters] = await Promise.all([
-          window.api.rates.getByProject(selectedProjectId) as Promise<MaintenanceRate[]>,
-          window.api.letters.getByProject(selectedProjectId) as Promise<MaintenanceLetter[]>
+          apiBridge.rates.getByProject(selectedProjectId) as Promise<MaintenanceRate[]>,
+          apiBridge.letters.getByProject(selectedProjectId) as Promise<MaintenanceLetter[]>
         ])
 
         const defaultFY = workingFY
@@ -115,7 +116,7 @@ const DetailedMaintenanceLetterModal: React.FC<DetailedMaintenanceLetterModalPro
   const handleGenerateCalculation = async (values: FormValues): Promise<void> => {
     setLoading(true)
     try {
-      const result = await window.api.detailedLetters.generateLetter(
+      const result = await apiBridge.detailedLetters.generateLetter(
         values.projectId,
         values.unitId,
         values.financialYear
@@ -136,13 +137,13 @@ const DetailedMaintenanceLetterModal: React.FC<DetailedMaintenanceLetterModalPro
     const formValues = form.getFieldsValue()
     setPdfGenerating(true)
     try {
-      const filePath = await window.api.detailedLetters.generatePdf(
+      const filePath = await apiBridge.detailedLetters.generatePdf(
         formValues.projectId,
         formValues.unitId,
         formValues.financialYear
       )
       message.success('PDF ready')
-      window.api.shell.showItemInFolder(filePath)
+      apiBridge.shell.showItemInFolder(filePath)
     } catch (error) {
       console.error('Error generating PDF:', error)
       message.error('Could not generate the PDF')
