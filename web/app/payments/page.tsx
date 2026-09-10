@@ -1,7 +1,7 @@
 "use client"
-import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, Suspense } from 'react'
 import { apiBridge } from '@/services/apiBridge'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import {
   Table,
   Button,
@@ -33,7 +33,7 @@ import {
   TableOutlined
 } from '@ant-design/icons'
 import dayjs from 'dayjs'
-import { Project, Unit, Payment, MaintenanceLetter } from '@/types'
+import { Project, Unit, Payment, MaintenanceLetter, WorkerTaskResult, WorkerProgressEvent } from '@/types'
 import { showCompletionWithNextStep } from '@/utils/workflowGuidance'
 import {
   formatFinancialYear,
@@ -83,6 +83,7 @@ const PaymentsPage: React.FC = () => {
   const { workingFY } = useWorkingFinancialYear()
   const { workingProjectId } = useWorkingProject()
   const router = useRouter()
+  const searchParams = useSearchParams()
   const [payments, setPayments] = useState<Payment[]>([])
   const [projects, setProjects] = useState<Project[]>([])
   const [units, setUnits] = useState<Unit[]>([])
@@ -409,30 +410,27 @@ const PaymentsPage: React.FC = () => {
   }, [])
 
   useEffect(() => {
-    const state = window.history.state as {
-      unitId?: number;
-      letterId?: number;
-      financialYear?: string
-    } | null
-    if (!state?.unitId) return
+    const unitIdParam = searchParams.get('unitId')
+    const letterIdParam = searchParams.get('letterId')
+    const financialYearParam = searchParams.get('financialYear')
+    if (!unitIdParam) return
     if (units.length === 0) return
 
-    const foundUnit = units.find((u) => u.id === state.unitId)
+    const parsedUnitId = Number(unitIdParam)
+    const foundUnit = units.find((u) => u.id === parsedUnitId)
     if (foundUnit) {
       form.resetFields()
       form.setFieldsValue({
         unit_id: foundUnit.id,
         project_id: foundUnit.project_id,
-        letter_id: state.letterId,
-        financial_year: state.financialYear || defaultFY,
+        letter_id: letterIdParam ? Number(letterIdParam) : undefined,
+        financial_year: financialYearParam || defaultFY,
         payment_date: dayjs(),
         payment_mode: 'Transfer'
       })
       setIsModalOpen(true)
     }
-
-    window.history.replaceState({}, document.title)
-  }, [defaultFY, form, units])
+  }, [defaultFY, form, units, searchParams])
 
   const uniqueFinancialYears = useMemo(() => {
     const years = Array.from(new Set(payments.map((p) => p.financial_year).filter(Boolean)))
@@ -960,27 +958,13 @@ const PaymentsPage: React.FC = () => {
         const { taskId } = (await apiBridge.worker.enqueueTask('batch-pdf', {
           mode: 'receipts',
           paymentIds
-        })) as { taskId: string }
+        })) as WorkerTaskResult
         setReceiptTaskId(taskId)
 
         return await new Promise<{ generated: number; failed: number; files: string[] }>(
           (resolve, reject) => {
             const unsubscribe = apiBridge.worker.onProgress((event) => {
-              const progressEvent = event as {
-                taskId?: string
-                type?: 'start' | 'progress' | 'complete' | 'error' | 'cancel'
-                current?: number
-                total?: number
-                error?: { message?: string }
-                data?: {
-                  success?: boolean
-                  result?: {
-                    generated: number
-                    failed: number
-                    files: string[]
-                  }
-                }
-              }
+              const progressEvent = event as WorkerProgressEvent
 
               if (progressEvent.taskId !== taskId) {
                 return
@@ -2315,4 +2299,10 @@ const PaymentsPage: React.FC = () => {
   )
 }
 
-export default PaymentsPage
+export default function PaymentsPageWrapper() {
+  return (
+    <Suspense fallback={<div style={{ padding: 40, textAlign: 'center' }}>Loading...</div>}>
+      <PaymentsPage />
+    </Suspense>
+  )
+}

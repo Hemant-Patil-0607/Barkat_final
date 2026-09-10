@@ -307,8 +307,17 @@ async function runMigration(
     const rows = sqlite.prepare('SELECT * FROM project_addon_templates ORDER BY id').all() as Record<string, unknown>[]
     console.log(`Migrating ${rows.length} addon templates...`)
     for (const r of rows) {
-      await prisma.projectAddonTemplate.create({
-        data: {
+      await prisma.projectAddonTemplate.upsert({
+        where: { id: r.id as number },
+        update: {
+          projectId: r.project_id as number,
+          addonName: r.addon_name as string,
+          addonType: r.addon_type as string,
+          amount: toDecimal(r.amount) as unknown as import('@prisma/client').Prisma.Decimal,
+          isEnabled: toBool(r.is_enabled),
+          sortOrder: (r.sort_order as number) ?? 0,
+        },
+        create: {
           id: r.id as number,
           projectId: r.project_id as number,
           addonName: r.addon_name as string,
@@ -355,8 +364,18 @@ async function runMigration(
     const rows = sqlite.prepare('SELECT * FROM maintenance_rates ORDER BY id').all() as Record<string, unknown>[]
     console.log(`Migrating ${rows.length} maintenance rates...`)
     for (const r of rows) {
-      await prisma.maintenanceRate.create({
-        data: {
+      await prisma.maintenanceRate.upsert({
+        where: { id: r.id as number },
+        update: {
+          projectId: r.project_id as number,
+          financialYear: r.financial_year as string,
+          unitType: (r.unit_type as string) || 'Bungalow',
+          ratePerSqft: toDecimal(r.rate_per_sqft) as unknown as import('@prisma/client').Prisma.Decimal,
+          gstPercent: toDecimal(r.gst_percent ?? 0) as unknown as import('@prisma/client').Prisma.Decimal,
+          penaltyPercentage: r.penalty_percentage != null ? (toDecimal(r.penalty_percentage) as unknown as import('@prisma/client').Prisma.Decimal) : null,
+          billingFrequency: (r.billing_frequency as string) || 'YEARLY',
+        },
+        create: {
           id: r.id as number,
           projectId: r.project_id as number,
           financialYear: r.financial_year as string,
@@ -379,8 +398,15 @@ async function runMigration(
     const rows = sqlite.prepare('SELECT * FROM maintenance_slabs ORDER BY id').all() as Record<string, unknown>[]
     console.log(`Migrating ${rows.length} slabs...`)
     for (const r of rows) {
-      await prisma.maintenanceSlab.create({
-        data: {
+      await prisma.maintenanceSlab.upsert({
+        where: { id: r.id as number },
+        update: {
+          rateId: r.rate_id as number,
+          dueDate: toDate(r.due_date) ?? new Date(),
+          discountPercentage: toDecimal(r.discount_percentage ?? 0) as unknown as import('@prisma/client').Prisma.Decimal,
+          isEarlyPayment: toBool(r.is_early_payment),
+        },
+        create: {
           id: r.id as number,
           rateId: r.rate_id as number,
           dueDate: toDate(r.due_date) ?? new Date(),
@@ -462,8 +488,15 @@ async function runMigration(
     const rows = sqlite.prepare('SELECT * FROM add_ons ORDER BY id').all() as Record<string, unknown>[]
     console.log(`Migrating ${rows.length} add-ons...`)
     for (const r of rows) {
-      await prisma.addOn.create({
-        data: {
+      await prisma.addOn.upsert({
+        where: { id: r.id as number },
+        update: {
+          letterId: r.letter_id as number,
+          addonName: r.addon_name as string,
+          addonAmount: toDecimal(r.addon_amount) as unknown as import('@prisma/client').Prisma.Decimal,
+          remarks: (r.remarks as string) || null,
+        },
+        create: {
           id: r.id as number,
           letterId: r.letter_id as number,
           addonName: r.addon_name as string,
@@ -479,8 +512,24 @@ async function runMigration(
     const rows = sqlite.prepare('SELECT * FROM payments ORDER BY id').all() as Record<string, unknown>[]
     console.log(`Migrating ${rows.length} payments...`)
     for (const r of rows) {
-      await prisma.payment.create({
-        data: {
+      await prisma.payment.upsert({
+        where: { id: r.id as number },
+        update: {
+          projectId: r.project_id as number,
+          unitId: r.unit_id as number,
+          letterId: (r.letter_id as number) || null,
+          paymentDate: toDate(r.payment_date) ?? new Date(),
+          paymentAmount: toDecimal(r.payment_amount) as unknown as import('@prisma/client').Prisma.Decimal,
+          financialYear: r.financial_year as string,
+          paymentMode: r.payment_mode as string,
+          referenceNumber: (r.reference_number as string) || null,
+          chequeNumber: (r.cheque_number as string) || null,
+          remarks: (r.remarks as string) || null,
+          paymentStatus: (r.payment_status as string) || 'Received',
+          gateway: 'manual',
+          createdAt: toDate(r.created_at) ?? new Date(),
+        },
+        create: {
           id: r.id as number,
           projectId: r.project_id as number,
           unitId: r.unit_id as number,
@@ -509,8 +558,21 @@ async function runMigration(
     const rows = sqlite.prepare('SELECT * FROM receipts ORDER BY id').all() as Record<string, unknown>[]
     console.log(`Migrating ${rows.length} receipts...`)
     for (const r of rows) {
-      await prisma.receipt.create({
-        data: {
+      await prisma.receipt.upsert({
+        where: { id: r.id as number },
+        update: {
+          paymentId: r.payment_id as number,
+          receiptNumber: r.receipt_number as string,
+          receiptDate: toDate(r.receipt_date) ?? new Date(),
+          snapshotLetterId: (r.snapshot_letter_id as number) || null,
+          snapshotFinancialYear: (r.snapshot_financial_year as string) || null,
+          snapshotBaseAmount: toDecimal(r.snapshot_base_amount ?? 0) as unknown as import('@prisma/client').Prisma.Decimal,
+          snapshotArrears: toDecimal(r.snapshot_arrears ?? 0) as unknown as import('@prisma/client').Prisma.Decimal,
+          snapshotDiscountAmount: toDecimal(r.snapshot_discount_amount ?? 0) as unknown as import('@prisma/client').Prisma.Decimal,
+          snapshotLetterTotal: toDecimal(r.snapshot_letter_total ?? 0) as unknown as import('@prisma/client').Prisma.Decimal,
+          snapshotAddonsJson: (r.snapshot_addons_json as string) || null,
+        },
+        create: {
           id: r.id as number,
           paymentId: r.payment_id as number,
           receiptNumber: r.receipt_number as string,
@@ -532,8 +594,16 @@ async function runMigration(
     const rows = sqlite.prepare('SELECT * FROM excel_import_log ORDER BY id').all() as Record<string, unknown>[]
     console.log(`Migrating ${rows.length} import logs...`)
     for (const r of rows) {
-      await prisma.excelImportLog.create({
-        data: {
+      await prisma.excelImportLog.upsert({
+        where: { id: r.id as number },
+        update: {
+          projectId: (r.project_id as number) || null,
+          fileName: (r.file_name as string) || null,
+          status: (r.status as string) || null,
+          remarks: (r.remarks as string) || null,
+          importDate: toDate(r.import_date) ?? new Date(),
+        },
+        create: {
           id: r.id as number,
           projectId: (r.project_id as number) || null,
           fileName: (r.file_name as string) || null,

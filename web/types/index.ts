@@ -291,3 +291,29 @@ export interface DashboardStats {
   totalBilled: number
   totalOutstanding: number
 }
+
+export interface WorkerTaskResult {
+  taskId: string
+}
+
+export interface WorkerProgressEvent {
+  taskId?: string
+  type?: 'start' | 'progress' | 'complete' | 'error' | 'cancel'
+  current?: number
+  total?: number
+  error?: { message?: string }
+  data?: {
+    success?: boolean
+    result?: {
+      generated: number
+      failed: number
+      files: string[]
+    }
+  }
+}
+
+export interface BackupRestoreResult {
+  success: boolean
+  requiresRestart?: boolean
+  error?: string
+}

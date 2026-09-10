@@ -2,12 +2,12 @@ import { prisma } from '../db/prisma'
 import { AppError } from '../middleware/error'
 import { normalizeMoney } from '../utils/money'
 
-async function recalcLetterState(letterId: number): Promise<void> {
+export async function recalcLetterState(letterId: number): Promise<void> {
   const letter = await prisma.maintenanceLetter.findUnique({ where: { id: letterId } })
   if (!letter) return
   const agg = await prisma.payment.aggregate({ where: { letterId, paymentStatus: 'Received' }, _sum: { paymentAmount: true } })
   const totalPaid = Number(agg._sum.paymentAmount ?? 0)
-  const isPaid = totalPaid + 0.01 >= Number(letter.finalAmount)
+  const isPaid = totalPaid + 0.01 >= normalizeMoney(Number(letter.finalAmount))
   await prisma.maintenanceLetter.update({
     where: { id: letterId },
     data: { isPaid, status: isPaid ? 'Paid' : (letter.generatedDate ? 'Generated' : 'Pending') as never },
@@ -105,10 +105,10 @@ async function ensureReceipt(paymentId: number): Promise<void> {
       receiptDate: payment.paymentDate,
       snapshotLetterId: letterSnapshot?.id ?? null,
       snapshotFinancialYear: payment.financialYear,
-      snapshotBaseAmount: (letterSnapshot ? Number(letterSnapshot.baseAmount) : 0) as never,
-      snapshotArrears: (letterSnapshot ? Number(letterSnapshot.arrears) : 0) as never,
-      snapshotDiscountAmount: (letterSnapshot ? Number(letterSnapshot.discountAmount) : 0) as never,
-      snapshotLetterTotal: (letterSnapshot ? Number(letterSnapshot.finalAmount) : Number(payment.paymentAmount)) as never,
+      snapshotBaseAmount: normalizeMoney(letterSnapshot ? Number(letterSnapshot.baseAmount) : 0) as never,
+      snapshotArrears: normalizeMoney(letterSnapshot ? Number(letterSnapshot.arrears) : 0) as never,
+      snapshotDiscountAmount: normalizeMoney(letterSnapshot ? Number(letterSnapshot.discountAmount) : 0) as never,
+      snapshotLetterTotal: normalizeMoney(letterSnapshot ? Number(letterSnapshot.finalAmount) : Number(payment.paymentAmount)) as never,
       snapshotAddonsJson: addonsJson,
     },
   })

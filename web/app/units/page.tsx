@@ -398,7 +398,7 @@ const UnitsPageContent: React.FC = () => {
           <Button
             size="small"
             icon={<FileTextOutlined />}
-            onClick={() => router.push('/billing')}
+            onClick={() => router.push(`/billing?unitId=${record.id}`)}
             aria-label={`Generate maintenance letter for unit ${record.unit_number}`}
           >
             Letter
@@ -406,7 +406,7 @@ const UnitsPageContent: React.FC = () => {
           <Button
             size="small"
             icon={<WalletOutlined />}
-            onClick={() => router.push('/payments')}
+            onClick={() => router.push(`/payments?unitId=${record.id}`)}
             aria-label={`Record payment for unit ${record.unit_number}`}
           >
             Payment
@@ -479,7 +479,7 @@ const UnitsPageContent: React.FC = () => {
             <Button
               type="primary"
               icon={<FileTextOutlined />}
-              onClick={() => router.push('/billing')}
+              onClick={() => router.push(`/billing?unitIds=${selectedRowKeys.join(',')}`)}
             >
               Generate Letters ({selectedRowKeys.length})
             </Button>

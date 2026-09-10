@@ -23,6 +23,7 @@ import { useAsyncOperation } from '@/hooks/useAsyncOperation'
 import FilterPanel, { createSelectFilter } from '@/components/FilterPanel'
 import { useWorkingFinancialYear } from '@/contexts/WorkingFinancialYearContext'
 import { useWorkingProject } from '@/contexts/WorkingProjectContext'
+import { Project } from '@/types'
 
 const { Title, Text } = Typography
 
@@ -44,7 +45,7 @@ const Dashboard: React.FC = () => {
   const { workingFY } = useWorkingFinancialYear()
   const { workingProjectId } = useWorkingProject()
   const [loading, setLoading] = useState(true)
-  const [projects, setProjects] = useState<any[]>([])
+  const [projects, setProjects] = useState<Project[]>([])
   const [selectedUnitType, setSelectedUnitType] = useState<string | undefined>(undefined)
   const [selectedStatus, setSelectedStatus] = useState<string | undefined>(undefined)
 

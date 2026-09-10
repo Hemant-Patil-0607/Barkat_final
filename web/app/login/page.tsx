@@ -61,7 +61,7 @@ export default function LoginPage() {
             <Title level={3} style={{ margin: 0, color: '#2D7A5E' }}>Barkat</Title>
             <Text type="secondary">Offline Mode — No login required</Text>
             <Text type="secondary" style={{ fontSize: 12 }}>
-              Configure <code>barkat_api_url</code> in localStorage or set <code>VITE_API_URL</code> to enable cloud login.
+              Configure <code>barkat_api_url</code> in localStorage or set <code>NEXT_PUBLIC_API_URL</code> in your environment to enable cloud login.
             </Text>
             <Button type="primary" block onClick={() => router.push('/')}>
               Continue to Dashboard

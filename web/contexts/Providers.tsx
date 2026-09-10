@@ -1,10 +1,12 @@
 "use client"
 
-import React from 'react'
+import React, { useEffect } from 'react'
 import { App as AntdApp, ConfigProvider } from 'antd'
 import { AuthProvider } from './AuthContext'
 import { WorkingFinancialYearProvider } from './WorkingFinancialYearContext'
 import { WorkingProjectProvider } from './WorkingProjectContext'
+import { bindMessageApi } from '@/utils/appMessage'
+import { bindNotificationApi } from '@/utils/appNotification'
 
 const MESSAGE_CONFIG = {
   top: 88,
@@ -21,6 +23,17 @@ const NOTIFICATION_CONFIG = {
   showProgress: true,
   pauseOnHover: true
 } as const
+
+const AntdAppBridge: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { message, notification } = AntdApp.useApp()
+
+  useEffect(() => {
+    bindMessageApi(message)
+    bindNotificationApi(notification)
+  }, [message, notification])
+
+  return <>{children}</>
+}
 
 export default function Providers({ children }: { children: React.ReactNode }) {
   return (
@@ -58,13 +71,15 @@ export default function Providers({ children }: { children: React.ReactNode }) {
       }}
     >
       <AntdApp message={MESSAGE_CONFIG} notification={NOTIFICATION_CONFIG}>
-        <AuthProvider>
-          <WorkingFinancialYearProvider>
-            <WorkingProjectProvider>
-              {children}
-            </WorkingProjectProvider>
-          </WorkingFinancialYearProvider>
-        </AuthProvider>
+        <AntdAppBridge>
+          <AuthProvider>
+            <WorkingFinancialYearProvider>
+              <WorkingProjectProvider>
+                {children}
+              </WorkingProjectProvider>
+            </WorkingFinancialYearProvider>
+          </AuthProvider>
+        </AntdAppBridge>
       </AntdApp>
     </ConfigProvider>
   )

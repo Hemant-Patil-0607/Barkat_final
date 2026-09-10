@@ -48,85 +48,11 @@ import FilterPanel, {
 import { parseStandardWorkbook, StandardWorkbookParseResult } from '@/utils/standardWorkbook'
 import { getCurrentFinancialYear, getUpcomingFinancialYear } from '@/utils/financialYear'
 import { useWorkingFinancialYear } from '@/contexts/WorkingFinancialYearContext'
+import { Project, ProjectChargesConfig, ProjectSectorPaymentConfig, ProjectSetupSummary } from '@/types'
 
 // ---------------------------------------------------------------------------
-// Types (mirrors @preload/types for the web app)
+// Types unique to this page
 // ---------------------------------------------------------------------------
-
-export interface Project {
-  id?: number
-  project_code?: string
-  name: string
-  address?: string
-  city?: string
-  state?: string
-  pincode?: string
-  status?: string
-  letterhead_path?: string
-  account_name?: string
-  bank_name?: string
-  account_no?: string
-  ifsc_code?: string
-  branch?: string
-  branch_address?: string
-  qr_code_path?: string
-  template_type?: string
-  import_profile_key?: string
-  payment_modes?: string
-  contact_email?: string
-  contact_phone?: string
-  unit_count?: number
-  created_at?: string
-}
-
-export interface ProjectChargesConfig {
-  project_id: number
-  id?: number
-  na_tax_rate_per_sqft: number
-  solar_contribution: number
-  cable_charges: number
-  penalty_percentage: number
-  penalty_label: 'Penalty' | 'Late Payment Charges'
-  early_payment_discount_percentage: number
-  created_at?: string
-  updated_at?: string
-}
-
-export interface ProjectSectorPaymentConfig {
-  id?: number
-  project_id: number
-  sector_code: string
-  account_name?: string
-  bank_name?: string
-  account_no?: string
-  ifsc_code?: string
-  branch?: string
-  qr_code_path?: string
-  letterhead_path?: string
-  created_at?: string
-  updated_at?: string
-}
-
-export interface ProjectSetupSummary {
-  project_id: number
-  project_name: string
-  template_type?: string
-  import_profile_key?: string
-  unit_count: number
-  sector_codes: string[]
-  configured_sector_codes: string[]
-  sectors_missing_core_payment_config: string[]
-  sectors_without_qr_coverage: string[]
-  unit_types: string[]
-  rate_years: string[]
-  has_default_payment_details: boolean
-  has_default_qr: boolean
-  has_rate_for_financial_year: boolean
-  missing_rate_unit_types: string[]
-  blockers: string[]
-  warnings: string[]
-  ready_for_letters: boolean
-}
 
 export interface StandardWorkbookProjectImportResult {
   project_id: number

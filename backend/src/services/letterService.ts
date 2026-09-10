@@ -1,16 +1,52 @@
 import { prisma } from '../db/prisma'
 import { AppError } from '../middleware/error'
 import { normalizeMoney } from '../utils/money'
+import { recalcLetterState } from './paymentService'
 
 // ---------------------------------------------------------------------------
 // Helpers — preserved billing logic
 // ---------------------------------------------------------------------------
 
+function normalizeUnitType(unitType: unknown): string {
+  const normalized = String(unitType || '').trim().toLowerCase()
+  if (!normalized || normalized === 'flat' || normalized === 'bungalow') return 'Bungalow'
+  if (normalized === 'plot') return 'Plot'
+  if (normalized === 'garden') return 'Garden'
+  if (normalized === 'bmf') return 'Bungalow'
+  if (normalized === 'all' || normalized === 'all units') return 'All'
+  return String(unitType || '').trim() || 'Bungalow'
+}
+
+function isManagedGstAddOn(addonName?: string): boolean {
+  return /^GST \([^)]+%\)$/i.test(String(addonName || '').trim())
+}
+
+function formatPercentageLabel(value: number): string {
+  if (!Number.isFinite(value)) return '0'
+  if (Number.isInteger(value)) return String(value)
+  return value.toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')
+}
+
+async function syncManagedGstAddOn(letterId: number, gstPercent: number, gstAmount: number): Promise<void> {
+  const existingAddOns = await prisma.addOn.findMany({ where: { letterId }, select: { id: true, addonName: true } })
+  for (const addOn of existingAddOns) {
+    if (isManagedGstAddOn(addOn.addonName)) {
+      await prisma.addOn.delete({ where: { id: addOn.id } })
+    }
+  }
+  if (gstAmount > 0) {
+    await prisma.addOn.create({
+      data: { letterId, addonName: `GST (${formatPercentageLabel(gstPercent)}%)`, addonAmount: normalizeMoney(gstAmount) as never },
+    })
+  }
+}
+
 async function getRateConfig(projectId: number, financialYear: string, unitType: string) {
-  const normalized = unitType === 'BMF' ? 'Bungalow' : unitType
+  const normalized = normalizeUnitType(unitType)
   const rate =
     await prisma.maintenanceRate.findFirst({ where: { projectId, financialYear, unitType: normalized } }) ??
-    await prisma.maintenanceRate.findFirst({ where: { projectId, financialYear, unitType: 'All' } })
+    await prisma.maintenanceRate.findFirst({ where: { projectId, financialYear, unitType: 'All' } }) ??
+    await prisma.maintenanceRate.findFirst({ where: { projectId, financialYear, unitType: null } })
   return rate
 }
 
@@ -45,7 +81,7 @@ async function getArrearsWithPenalty(projectId: number, unitId: number, targetFY
       _sum: { paymentAmount: true },
     })
     const totalPaid = Number(paid._sum.paymentAmount ?? 0)
-    const out = normalizeMoney(Math.max(0, Number(l.finalAmount) - totalPaid))
+    const out = Math.max(0, Number(l.finalAmount) - totalPaid)
     if (out > 0) outstanding.push({ id: l.id, financialYear: l.financialYear, arrears: Number(l.arrears), outstanding: out })
   }
   if (outstanding.length === 0) return 0
@@ -59,8 +95,8 @@ async function getArrearsWithPenalty(projectId: number, unitId: number, targetFY
 
   let total = 0
   for (const c of carry) {
-    const penalty = normalizeMoney(c.outstanding * (penaltyPct / 100))
-    total += normalizeMoney(c.outstanding + penalty)
+    const penalty = c.outstanding * (penaltyPct / 100)
+    total += c.outstanding + penalty
   }
   return normalizeMoney(total)
 }
@@ -153,13 +189,12 @@ export async function createBatchLetters(params: {
         snapshotBranch: bankSnapshot.branch,
         snapshotBranchAddress: bankSnapshot.branchAddress,
         snapshotQrCodePath: bankSnapshot.qrCodePath,
+        snapshotUsesSectorConfig: bankSnapshot.isSectorConfig,
         generatedDate: params.letterDate ? new Date(params.letterDate) : new Date(),
       },
     })
 
-    if (Number(rate.gstPercent) > 0 && gstAmount > 0) {
-      await prisma.addOn.create({ data: { letterId: letter.id, addonName: `GST (${rate.gstPercent}%)`, addonAmount: gstAmount as never } })
-    }
+    await syncManagedGstAddOn(letter.id, Number(rate.gstPercent), gstAmount)
     for (const a of params.addOns ?? []) {
       await prisma.addOn.create({ data: { letterId: letter.id, addonName: a.addon_name, addonAmount: normalizeMoney(a.addon_amount) as never } })
     }
@@ -175,10 +210,10 @@ async function resolveBankSnapshot(projectId: number, sectorCode: string | null,
   if (sectorCode) {
     const sector = await prisma.projectSectorPaymentConfig.findUnique({ where: { projectId_sectorCode: { projectId, sectorCode } } })
     if (sector?.accountNo) {
-      return { accountName: sector.accountName, bankName: sector.bankName, accountNo: sector.accountNo, ifscCode: sector.ifscCode, branch: sector.branch, branchAddress: null, qrCodePath: sector.qrCodePath }
+      return { accountName: sector.accountName, bankName: sector.bankName, accountNo: sector.accountNo, ifscCode: sector.ifscCode, branch: sector.branch, branchAddress: sector.branchAddress, qrCodePath: sector.qrCodePath, isSectorConfig: true }
     }
   }
-  return { accountName: project.accountName, bankName: project.bankName, accountNo: project.accountNo, ifscCode: project.ifscCode, branch: project.branch, branchAddress: project.branchAddress, qrCodePath: project.qrCodePath }
+  return { accountName: project.accountName, bankName: project.bankName, accountNo: project.accountNo, ifscCode: project.ifscCode, branch: project.branch, branchAddress: project.branchAddress, qrCodePath: project.qrCodePath, isSectorConfig: false }
 }
 
 export async function updateLetter(id: number, data: Record<string, unknown>, projectIds?: number[] | null) {
@@ -236,8 +271,8 @@ export async function addLetterAddOn(data: { unit_id?: number; unitId?: number; 
 
   await getLetterById(targetLetterId, projectIds)
   const addon = await prisma.addOn.create({ data: { letterId: targetLetterId, addonName: name, addonAmount: normalizeMoney(amount) as never, remarks: data.remarks || null } })
-  // Recalculate final_amount
   await recalcLetterTotals(targetLetterId)
+  await recalcLetterState(targetLetterId)
   return addon
 }
 
@@ -247,6 +282,7 @@ export async function deleteAddOn(id: number, projectIds?: number[] | null) {
   if (projectIds && !projectIds.includes((addon as unknown as { letter: { projectId: number } }).letter.projectId)) throw new AppError(403, 'Access denied', 'FORBIDDEN')
   await prisma.addOn.delete({ where: { id } })
   await recalcLetterTotals(addon.letterId)
+  await recalcLetterState(addon.letterId)
 }
 
 async function recalcLetterTotals(letterId: number): Promise<void> {

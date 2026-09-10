@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import rateLimit from 'express-rate-limit'
 import { authenticate, optionalAuth } from '../middleware/auth'
 import { requirePermission } from '../middleware/rbac'
 import * as paymentLinkService from '../services/paymentLinkService'
@@ -7,6 +8,16 @@ import { prisma } from '../db/prisma'
 import { normalizeMoney } from '../utils/money'
 
 const router = Router()
+
+// Rate limit for public payment link order creation (per token, 3 per hour)
+const paymentOrderLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, // 1 hour
+  max: 3,
+  keyGenerator: (req) => `pl_order_${req.params.token}`,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many payment requests for this link. Please try again later.', code: 'RATE_LIMITED' },
+})
 
 // Create payment link (staff)
 router.post('/', authenticate, requirePermission('payments:write'), async (req, res, next) => {
@@ -41,7 +52,7 @@ router.get('/:token', optionalAuth, async (req, res, next) => {
 })
 
 // Public: create Razorpay order for link (called when resident opens link)
-router.post('/:token/order', async (req, res, next) => {
+router.post('/:token/order', paymentOrderLimiter, async (req, res, next) => {
   try {
     const { link, currentPayable } = await paymentLinkService.getPaymentLinkByToken(req.params.token)
     if (currentPayable <= 0) return res.status(400).json({ error: 'No payable amount', code: 'NO_PAYABLE' })

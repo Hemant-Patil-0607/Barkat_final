@@ -6,6 +6,7 @@ import { apiClient, isCloudMode } from '@/services/apiClient'
 import { Card, Button, Typography, Space, Divider, Alert, Modal, List, Tag, Form, Input } from 'antd'
 import { DownloadOutlined, UploadOutlined, ToolOutlined, DatabaseOutlined, LockOutlined } from '@ant-design/icons'
 import { appMessage as message } from '@/utils/appMessage'
+import { BackupExportResult, BackupRestoreResult } from '@/types'
 
 const { Title, Paragraph, Text } = Typography
 
@@ -100,7 +101,7 @@ const Settings: React.FC = () => {
         return
       }
 
-      const result = await apiBridge.backup.exportBackup(savePath) as { success: boolean; backupPath?: string; error?: string }
+      const result = await apiBridge.backup.exportBackup(savePath) as BackupExportResult
       if (!result.success || !result.backupPath) {
         message.error(`Could not export the backup: ${result.error || 'Unknown error'}`)
         return
@@ -129,7 +130,7 @@ const Settings: React.FC = () => {
       })
 
       if (result) {
-        const importResult = await apiBridge.backup.restoreBackup(result) as { success: boolean; requiresRestart?: boolean; error?: string }
+        const importResult = await apiBridge.backup.restoreBackup(result) as BackupRestoreResult
 
         if (importResult.success) {
           await loadDiagnostics()

@@ -56,7 +56,9 @@ import {
   Unit,
   Payment,
   ProjectSetupSummary,
-  MaintenanceRate
+  MaintenanceRate,
+  WorkerTaskResult,
+  WorkerProgressEvent
 } from '@/types'
 import { showCompletionWithNextStep } from '@/utils/workflowGuidance'
 import { UNIT_TYPE_FILTER_OPTIONS } from '@/constants/unitTypes'
@@ -105,7 +107,7 @@ type BillingModalMode = 'create' | 'edit' | 'nextFy'
 const BillingPageContent: React.FC = () => {
   const { workingFY } = useWorkingFinancialYear()
   const { workingProjectId } = useWorkingProject()
-  const lettersApi = apiBridge.letters as unknown as {
+  const lettersApi = apiBridge.letters as {
     getRecalculationContext: (id: number) => Promise<LetterRecalculationContext>
     recalculateFromCurrentRate: (id: number) => Promise<MaintenanceLetter>
   }
@@ -993,7 +995,7 @@ const BillingPageContent: React.FC = () => {
           const projectId = (form.getFieldValue('project_id') as number | undefined) ?? batchProjectId ?? currentLetter?.project_id
           const financialYear = (form.getFieldValue('financial_year') as string | undefined) ?? batchFinancialYear ?? currentLetter?.financial_year
           if (projectId && financialYear) {
-            const summary = await apiBridge.projects.getSetupSummary(projectId, financialYear) as unknown as ProjectSetupSummary
+      const summary = await apiBridge.projects.getSetupSummary(projectId, financialYear) as unknown as ProjectSetupSummary
             setProjectSetupSummary(summary)
             showProjectSetupBlockingModal(summary, projectId)
             return
@@ -1284,24 +1286,15 @@ const BillingPageContent: React.FC = () => {
     const { taskId } = (await apiBridge.worker.enqueueTask('batch-pdf', {
       mode: 'letters',
       letterIds
-    })) as { taskId: string }
+    })) as WorkerTaskResult
     setBatchPdfTaskId(taskId)
 
     await new Promise<void>((resolve, reject) => {
       const unsubscribe = apiBridge.worker.onProgress((event) => {
-        const progressEvent = event as {
-          taskId?: string
-          type?: 'start' | 'progress' | 'complete' | 'error' | 'cancel'
-          current?: number
-          total?: number
-          error?: { message?: string }
+        const progressEvent = event as WorkerProgressEvent & {
           data?: {
             currentItem?: PdfProgress['completed'][number]
-            success?: boolean
             result?: {
-              generated: number
-              failed: number
-              files: string[]
               errors: string[]
             }
           }

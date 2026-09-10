@@ -15,7 +15,12 @@ export async function listUsers() {
 export async function getUserById(id: string) {
   const user = await prisma.user.findUnique({
     where: { id },
-    include: { roles: { include: { role: true } }, projectAccess: { include: { project: true } } },
+    select: {
+      id: true, email: true, name: true, phone: true, isActive: true,
+      lastLoginAt: true, createdAt: true, updatedAt: true,
+      roles: { include: { role: true } },
+      projectAccess: { include: { project: { select: { id: true, name: true } } } },
+    },
   })
   if (!user) throw new AppError(404, 'User not found', 'NOT_FOUND')
   return user
@@ -48,7 +53,11 @@ export async function createUser(data: {
         ? { create: data.projectIds.map((projectId) => ({ projectId })) }
         : undefined,
     },
-    include: { roles: { include: { role: true } } },
+    select: {
+      id: true, email: true, name: true, phone: true, isActive: true,
+      lastLoginAt: true, createdAt: true, updatedAt: true,
+      roles: { include: { role: true } },
+    },
   })
 
   await prisma.auditLog.create({ data: { action: 'create', entity: 'user', entityId: user.id, details: { email: user.email } as never } })
@@ -87,10 +96,18 @@ export async function updateUser(id: string, data: {
   }
 
   if (Object.keys(updateData).length > 0) {
-    return prisma.user.update({ where: { id }, data: updateData as never, include: { roles: { include: { role: true } } } })
+    return prisma.user.update({ where: { id }, data: updateData as never, select: {
+      id: true, email: true, name: true, phone: true, isActive: true,
+      lastLoginAt: true, createdAt: true, updatedAt: true,
+      roles: { include: { role: true } },
+    } })
   }
 
-  return prisma.user.findUnique({ where: { id }, include: { roles: { include: { role: true } } } })
+  return prisma.user.findUnique({ where: { id }, select: {
+    id: true, email: true, name: true, phone: true, isActive: true,
+    lastLoginAt: true, createdAt: true, updatedAt: true,
+    roles: { include: { role: true } },
+  } })
 }
 
 export async function deleteUser(id: string) {

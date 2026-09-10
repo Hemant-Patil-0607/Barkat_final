@@ -4,20 +4,78 @@ import { prisma } from '../db/prisma'
 import { signAccessToken, signRefreshToken, verifyToken } from '../middleware/auth'
 import { AppError } from '../middleware/error'
 
+// ---------------------------------------------------------------------------
+// Account lockout (in-memory, resets on server restart)
+// ---------------------------------------------------------------------------
+const LOCKOUT_THRESHOLD = 5        // failed attempts before lockout
+const LOCKOUT_DURATION_MS = 15 * 60 * 1000  // 15 minutes
+
+interface FailedAttempt {
+  count: number
+  lockedUntil: number | null  // timestamp when lockout expires
+}
+const failedLogins = new Map<string, FailedAttempt>()
+
+function getFailedAttempt(email: string): FailedAttempt {
+  const entry = failedLogins.get(email)
+  if (!entry) return { count: 0, lockedUntil: null }
+  // Check if lockout has expired
+  if (entry.lockedUntil && Date.now() > entry.lockedUntil) {
+    failedLogins.delete(email)
+    return { count: 0, lockedUntil: null }
+  }
+  return entry
+}
+
+function recordFailedAttempt(email: string): void {
+  const entry = getFailedAttempt(email)
+  const newCount = entry.count + 1
+  if (newCount >= LOCKOUT_THRESHOLD) {
+    failedLogins.set(email, { count: newCount, lockedUntil: Date.now() + LOCKOUT_DURATION_MS })
+  } else {
+    failedLogins.set(email, { count: newCount, lockedUntil: null })
+  }
+}
+
+function clearFailedAttempts(email: string): void {
+  failedLogins.delete(email)
+}
+
+function isAccountLocked(email: string): boolean {
+  const entry = getFailedAttempt(email)
+  return entry.lockedUntil !== null && Date.now() <= entry.lockedUntil
+}
+
 export async function login(email: string, password: string): Promise<{
   accessToken: string
   refreshToken: string
   user: { id: string; email: string; name: string; roles: string[] }
 }> {
+  const normalizedEmail = email.toLowerCase().trim()
+
+  // Check account lockout
+  if (isAccountLocked(normalizedEmail)) {
+    throw new AppError(429, 'Account temporarily locked due to too many failed attempts. Try again later.', 'ACCOUNT_LOCKED')
+  }
+
   const user = await prisma.user.findUnique({
-    where: { email: email.toLowerCase().trim() },
+    where: { email: normalizedEmail },
     include: { roles: { include: { role: true } } },
   })
-  if (!user) throw new AppError(401, 'Invalid email or password', 'INVALID_CREDENTIALS')
+  if (!user) {
+    recordFailedAttempt(normalizedEmail)
+    throw new AppError(401, 'Invalid email or password', 'INVALID_CREDENTIALS')
+  }
   if (!user.isActive) throw new AppError(403, 'Account is deactivated', 'ACCOUNT_INACTIVE')
 
   const valid = await bcrypt.compare(password, user.passwordHash)
-  if (!valid) throw new AppError(401, 'Invalid email or password', 'INVALID_CREDENTIALS')
+  if (!valid) {
+    recordFailedAttempt(normalizedEmail)
+    throw new AppError(401, 'Invalid email or password', 'INVALID_CREDENTIALS')
+  }
+
+  // Successful login — clear failed attempts
+  clearFailedAttempts(normalizedEmail)
 
   const accessToken = signAccessToken(user.id)
 

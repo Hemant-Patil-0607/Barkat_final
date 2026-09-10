@@ -1,7 +1,7 @@
 /**
  * API Client — dual-mode HTTP / IPC
  *
- * When `VITE_API_URL` or localStorage `barkat_api_url` is set, requests go
+ * When `NEXT_PUBLIC_API_URL` or localStorage `barkat_api_url` is set, requests go
  * via HTTP (cloud mode, with JWT). Otherwise they fall back to `window.api`
  * (Electron IPC, local SQLite).
  *
@@ -15,8 +15,8 @@
 // ---------------------------------------------------------------------------
 
 function getApiBaseUrl(): string | null {
-  // Vite env var (build-time) takes precedence
-  const envUrl = (import.meta as unknown as { env: Record<string, string> }).env?.VITE_API_URL
+  // NEXT_PUBLIC_API_URL (build-time) takes precedence
+  const envUrl = process.env.NEXT_PUBLIC_API_URL
   if (envUrl) return envUrl.replace(/\/$/, '')
   try {
     const stored = window.localStorage.getItem('barkat_api_url')
