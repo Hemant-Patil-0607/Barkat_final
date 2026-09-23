@@ -48,7 +48,7 @@ export async function uploadToR2(key: string, body: Buffer, contentType: string)
     return { key, url: `${cfg.publicUrl}/${key}` || `https://${cfg.bucket}.${cfg.accountId}.r2.cloudflarestorage.com/${key}` }
   }
 
-  const client = new (S3Client as new (opts: Record<string, unknown>) => { send: (cmd: unknown) => Promise<void} })({
+  const client = new (S3Client as new (opts: Record<string, unknown>) => { send: (cmd: unknown) => Promise<void> })({
     region: 'auto',
     endpoint: `https://${cfg.accountId}.r2.cloudflarestorage.com`,
     credentials: { accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey },
