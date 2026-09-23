@@ -26,7 +26,7 @@ router.delete('/:id', requirePermission('payments:delete'), async (req, res, nex
 })
 
 router.post('/bulk-delete', requirePermission('payments:delete'), async (req, res, next) => {
-  try { await paymentService.bulkDeletePayments(req.body.ids ?? req.body, req.user!.projectIds); res.json({ success: true }) } catch (e) { next(e) }
+  try { res.json(await paymentService.bulkDeletePayments(req.body.ids ?? req.body, req.user!.projectIds)) } catch (e) { next(e) }
 })
 
 // Receipt PDF (cloud mode — returns receipt data)

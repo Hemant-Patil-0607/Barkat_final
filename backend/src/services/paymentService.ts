@@ -151,7 +151,14 @@ export async function bulkDeletePayments(ids: number[], projectIds?: number[] | 
   if (projectIds) {
     for (const p of payments) if (!projectIds.includes(p.projectId)) throw new AppError(403, `Access denied to payment ${p.id}`, 'FORBIDDEN')
   }
+  const foundIds = new Set(payments.map((p) => p.id))
   const letterIds = [...new Set(payments.map((p) => p.letterId).filter(Boolean) as number[])]
   await prisma.payment.deleteMany({ where: { id: { in: ids } } })
   for (const lid of letterIds) await recalcLetterState(lid)
+  // Canonical contract mirrors the local BulkPaymentResult shape
+  // ({ successful, failed, results }) consumed by the Payments UI.
+  const results = ids.map((id, index) =>
+    foundIds.has(id) ? { index, paymentId: id } : { index, error: 'Payment not found' }
+  )
+  return { successful: foundIds.size, failed: ids.length - foundIds.size, results }
 }

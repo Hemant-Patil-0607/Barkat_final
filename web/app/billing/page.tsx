@@ -2092,7 +2092,7 @@ const BillingPageContent: React.FC = () => {
           </Button>
         ]}
         closable={pdfProgress?.current === pdfProgress?.total}
-        mask={false}
+        maskClosable={pdfProgress?.current === pdfProgress?.total}
         width={560}
         className="progress-status-modal mobile-fullscreen-modal"
       >

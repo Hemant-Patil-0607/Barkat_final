@@ -25,7 +25,7 @@ export default function LoginPage() {
     setLoading(true)
     try {
       await login(values.email.trim(), values.password)
-      router.push('/')
+      router.replace('/')
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Login failed'
       setError(message)
@@ -63,7 +63,7 @@ export default function LoginPage() {
             <Text type="secondary" style={{ fontSize: 12 }}>
               Configure <code>barkat_api_url</code> in localStorage or set <code>NEXT_PUBLIC_API_URL</code> in your environment to enable cloud login.
             </Text>
-            <Button type="primary" block onClick={() => router.push('/')}>
+            <Button type="primary" block onClick={() => router.replace('/')}>
               Continue to Dashboard
             </Button>
           </Space>

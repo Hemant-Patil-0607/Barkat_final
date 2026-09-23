@@ -859,10 +859,10 @@ const PaymentsPage: React.FC = () => {
             console.log('Bulk delete result', result)
           }
 
-          if (result.success) {
-            message.success(`${selectedRowKeys.length} payments deleted`)
+          if (result.failed > 0) {
+            message.warning(`${result.successful} payments deleted; ${result.failed} failed`)
           } else {
-            message.warning(`Some payments could not be deleted`)
+            message.success(`${result.successful} payments deleted`)
           }
 
           fetchData()

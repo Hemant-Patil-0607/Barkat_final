@@ -414,7 +414,7 @@ const cloud = {
       return { successful, failed, results }
     },
     deletePayments: (ids: number[]) =>
-      apiClient.post<{ success: boolean }>('/api/payments/bulk-delete', { ids }),
+      apiClient.post<{ successful: number; failed: number; results: Array<{ index: number; paymentId?: number; error?: string }> }>('/api/payments/bulk-delete', { ids }),
   },
 
   detailedLetters: {

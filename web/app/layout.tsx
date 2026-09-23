@@ -3,6 +3,7 @@ import './globals.css'
 import Providers from '@/contexts/Providers'
 import AppShell from '@/components/AppShell'
 import ErrorBoundary from '@/components/ErrorBoundary'
+import RouteGuard from '@/components/RouteGuard'
 
 export const metadata: Metadata = {
   title: 'Barkat',
@@ -15,7 +16,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body style={{ margin: 0, padding: 0, minHeight: '100vh' }}>
         <Providers>
           <ErrorBoundary>
-            <AppShell>{children}</AppShell>
+            <RouteGuard>
+              <AppShell>{children}</AppShell>
+            </RouteGuard>
           </ErrorBoundary>
         </Providers>
       </body>
