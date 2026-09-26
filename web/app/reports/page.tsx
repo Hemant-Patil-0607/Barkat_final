@@ -252,66 +252,29 @@ const ReportsPage: React.FC = () => {
       return
     }
 
-    const sanitizedProjectName = selectedProjectName
-      .split('')
-      .filter((char: string) => !/[<>:"/\\|?*]/.test(char) && char.charCodeAt(0) >= 32)
-      .join('')
-      .trim()
-      .replace(/\s+/g, '_')
+    // CHG3-008: server-rendered XLSX from authoritative records; the browser
+    // downloads the file directly (no desktop save dialog in cloud mode).
+    setExporting(true)
+    try {
+      message.loading({
+        content: 'Preparing report export...',
+        key: 'report_export',
+        duration: 0
+      })
 
-    let filename = `Financial_Report_${dayjs().format('YYYY-MM-DD')}`
-    if (hasActiveFilters) {
-      filename = `Filtered_Report_${dayjs().format('YYYY-MM-DD')}`
-      if (sanitizedProjectName) {
-        filename = `${sanitizedProjectName}_Report_${dayjs().format('YYYY-MM-DD')}`
-      }
-    }
+      await apiBridge.reports.exportFinancialReportExcel({
+        projectId: workingProjectId ?? undefined,
+        searchText: searchText || undefined,
+        selectedUnitType,
+        selectedStatus,
+        outstandingMin: outstandingRange[0],
+        outstandingMax: outstandingRange[1],
+      })
 
-    const savePath = await apiBridge.dialog.saveFile({
-      title: 'Save Financial Report',
-      defaultPath: `${filename}.xlsx`,
-      filters: [
-        {
-          name: 'Excel Workbook',
-          extensions: ['xlsx']
-        }
-      ]
-    })
-
-    if (!savePath) {
-      message.info('Export canceled')
-      return
-    }
-
-      setExporting(true)
-      try {
-        message.loading({
-          content: 'Preparing report export...',
-          key: 'report_export',
-          duration: 0
-        })
-
-        const exportedPath = await apiBridge.reports.exportFinancialReportExcel({
-          savePath,
-          rows: pivotData,
-          years,
-          yearlyTotals,
-          stats,
-          selectedProjectName: selectedProjectName || undefined,
-          hasActiveFilters,
-          selectedUnitType,
-          selectedStatus,
-          searchText: searchText || undefined,
-          outstandingRange,
-          generatedAt: dayjs().format('DD/MM/YYYY HH:mm')
-        }) as { savePath: string }
-
-        message.success({
-          content: 'Report exported',
-          key: 'report_export'
-        })
-
-        await apiBridge.shell.showItemInFolder(exportedPath.savePath)
+      message.success({
+        content: 'Report exported',
+        key: 'report_export'
+      })
 
       // Show completion notification using utility
       showCompletionWithNextStep(

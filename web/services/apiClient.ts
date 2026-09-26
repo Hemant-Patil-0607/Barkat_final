@@ -189,6 +189,25 @@ export const apiClient = {
   put: <T>(path: string, body?: unknown) => httpFetch<T>(path, { method: 'PUT', body: body ? JSON.stringify(body) : undefined }),
   patch: <T>(path: string, body?: unknown) => httpFetch<T>(path, { method: 'PATCH', body: body ? JSON.stringify(body) : undefined }),
   del: <T>(path: string) => httpFetch<T>(path, { method: 'DELETE' }),
+  /** Binary download (PDF) with the same base-URL + Bearer auth as httpFetch */
+  fetchPdf: async (path: string): Promise<Blob> => {
+    const baseUrl = getApiBaseUrl()
+    if (!baseUrl) throw new Error('API base URL not configured')
+    const token = getAuthToken()
+    const headers: Record<string, string> = {}
+    if (token) headers['Authorization'] = `Bearer ${token}`
+    const res = await fetch(`${baseUrl}${path}`, { method: 'GET', headers })
+    if (!res.ok) {
+      const body = await res.text()
+      let message = body
+      try {
+        const json = JSON.parse(body) as { error?: string; message?: string }
+        message = json.error ?? json.message ?? body
+      } catch { /* use raw body */ }
+      throw new Error(message || `HTTP ${res.status}`)
+    }
+    return res.blob()
+  },
 
   /** Auth */
   auth: {

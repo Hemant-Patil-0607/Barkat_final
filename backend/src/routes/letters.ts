@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { authenticate } from '../middleware/auth'
 import { requirePermission } from '../middleware/rbac'
 import * as letterService from '../services/letterService'
+import * as pdfService from '../services/pdfService'
 
 const router = Router()
 router.use(authenticate)
@@ -46,40 +47,15 @@ router.delete('/addons/:id', requirePermission('letters:write'), async (req, res
   try { await letterService.deleteAddOn(Number(req.params.id), req.user!.projectIds); res.json({ success: true }) } catch (e) { next(e) }
 })
 
-// PDF generation (cloud mode — returns PDF bytes)
+// PDF generation (CHG3-007) — server-rendered maintenance letter, application/pdf.
+// Read-only: consumes authoritative backend records, never mutates business data.
 router.get('/:id/pdf', requirePermission('letters:read'), async (req, res, next) => {
   try {
-    const letter = await letterService.getLetterById(Number(req.params.id), req.user!.projectIds)
-    const unit = (letter as Record<string, unknown>).unit as Record<string, unknown> | undefined
-    const project = (letter as Record<string, unknown>).project as Record<string, unknown> | undefined
-    const addOns = await letterService.getLetterAddOns(Number(req.params.id), req.user!.projectIds)
-
-    // Build a simplified PDF-ready JSON response for cloud mode
-    // Full PDF rendering requires puppeteer or a PDF service (not bundled)
-    res.json({
-      letter_id: letter.id,
-      unit_number: unit?.unit_number || unit?.unitNumber || '',
-      owner_name: unit?.owner_name || unit?.ownerName || '',
-      sector_code: unit?.sector_code || unit?.sectorCode || '',
-      project_name: project?.name || '',
-      financial_year: (letter as Record<string, unknown>).financial_year || (letter as Record<string, unknown>).financialYear || '',
-      base_amount: Number((letter as Record<string, unknown>).base_amount ?? (letter as Record<string, unknown>).baseAmount ?? 0),
-      arrears: Number((letter as Record<string, unknown>).arrears ?? 0),
-      discount_amount: Number((letter as Record<string, unknown>).discount_amount ?? (letter as Record<string, unknown>).discountAmount ?? 0),
-      final_amount: Number((letter as Record<string, unknown>).final_amount ?? (letter as Record<string, unknown>).finalAmount ?? 0),
-      due_date: (letter as Record<string, unknown>).due_date || (letter as Record<string, unknown>).dueDate || null,
-      snapshot_account_name: (letter as Record<string, unknown>).snapshot_account_name || (letter as Record<string, unknown>).snapshotAccountName || null,
-      snapshot_bank_name: (letter as Record<string, unknown>).snapshot_bank_name || (letter as Record<string, unknown>).snapshotBankName || null,
-      snapshot_account_no: (letter as Record<string, unknown>).snapshot_account_no || (letter as Record<string, unknown>).snapshotAccountNo || null,
-      snapshot_ifsc_code: (letter as Record<string, unknown>).snapshot_ifsc_code || (letter as Record<string, unknown>).snapshotIfscCode || null,
-      snapshot_branch: (letter as Record<string, unknown>).snapshot_branch || (letter as Record<string, unknown>).snapshotBranch || null,
-      snapshot_branch_address: (letter as Record<string, unknown>).snapshot_branch_address || (letter as Record<string, unknown>).snapshotBranchAddress || null,
-      add_ons: addOns.map((a: Record<string, unknown>) => ({
-        addon_name: a.addon_name || a.addonName || '',
-        addon_amount: Number(a.addon_amount ?? a.addonAmount ?? 0),
-      })),
-      ready_for_pdf: true,
-    })
+    const data = await pdfService.buildLetterPdfData(Number(req.params.id), req.user!.projectIds)
+    const bytes = await pdfService.renderMaintenanceLetterPdf(data)
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `inline; filename="MaintenanceLetter_${data.unitNumber}_${data.financialYear}.pdf"`)
+    res.send(Buffer.from(bytes))
   } catch (e) { next(e) }
 })
 

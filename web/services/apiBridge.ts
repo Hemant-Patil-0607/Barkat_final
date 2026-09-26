@@ -11,6 +11,29 @@
 import { apiClient, buildQuery } from './apiClient'
 
 // ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/** Trigger a browser download for a fetched file blob; returns the object URL. */
+function downloadFileBlob(blob: Blob, filename: string, mime: string): string {
+  const url = URL.createObjectURL(new Blob([blob], { type: mime }))
+  try {
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  } catch { /* non-browser environment: URL still returned */ }
+  return url
+}
+
+/** Trigger a browser download for a fetched PDF blob; returns the object URL. */
+function downloadPdfBlob(blob: Blob, filename: string): string {
+  return downloadFileBlob(blob, filename, 'application/pdf')
+}
+
+// ---------------------------------------------------------------------------
 // Types — mirror preload/types.ts shapes (snake_case)
 // ---------------------------------------------------------------------------
 
@@ -284,12 +307,11 @@ const cloud = {
     delete: (id: number) => apiClient.del<{ success: boolean }>(`/api/letters/${id}`),
     bulkDelete: (ids: number[]) =>
       apiClient.post<{ success: boolean }>('/api/letters/bulk-delete', { ids }),
-    generatePdf: (id: number) =>
-      apiClient.get<Record<string, unknown>>(`/api/letters/${id}/pdf`).then(() => {
-        // In cloud mode, return a data URL or blob URL for the PDF-ready data
-        // Full PDF rendering requires backend PDF service (puppeteer/PDFKit)
-        return `cloud:letter:${id}:pdf`
-      }),
+    generatePdf: async (id: number) => {
+      // CHG3-007: real server-rendered PDF bytes → browser download, blob URL returned
+      const blob = await apiClient.fetchPdf(`/api/letters/${id}/pdf`)
+      return downloadPdfBlob(blob, `MaintenanceLetter_${id}.pdf`)
+    },
     getAddOns: (id: number) => apiClient.get<LetterAddOn[]>(`/api/letters/${id}/addons`),
     getAllAddOns: () =>
       apiClient.get<LetterAddOn[]>('/api/letters/addons/all'),
@@ -335,11 +357,11 @@ const cloud = {
     delete: (id: number) => apiClient.del<{ success: boolean }>(`/api/payments/${id}`),
     bulkDelete: (ids: number[]) =>
       apiClient.post<{ success: boolean }>('/api/payments/bulk-delete', { ids }),
-    generateReceiptPdf: (id: number) =>
-      apiClient.get<Record<string, unknown>>(`/api/payments/${id}/receipt-pdf`).then(() => {
-        // In cloud mode, return a reference — full PDF rendering needs backend service
-        return `cloud:receipt:${id}:pdf`
-      }),
+    generateReceiptPdf: async (id: number) => {
+      // CHG3-007: real server-rendered PDF bytes → browser download, blob URL returned
+      const blob = await apiClient.fetchPdf(`/api/payments/${id}/receipt-pdf`)
+      return downloadPdfBlob(blob, `Receipt_${id}.pdf`)
+    },
   },
 
   reports: {
@@ -357,8 +379,26 @@ const cloud = {
     },
     getAvailableFinancialYears: (projectId?: number) =>
       apiClient.get<string[]>(`/api/reports/financial-years${buildQuery({ projectId })}`),
-    exportFinancialReportExcel: (_payload: unknown) =>
-      Promise.reject(new Error('Excel export not available in cloud mode')),
+    exportFinancialReportExcel: async (params: {
+      projectId?: number
+      searchText?: string
+      selectedUnitType?: string | null
+      selectedStatus?: string | null
+      outstandingMin?: number | null
+      outstandingMax?: number | null
+    }) => {
+      // CHG3-008: real server-rendered XLSX → browser download, blob URL returned
+      const query = buildQuery({
+        projectId: params.projectId,
+        searchText: params.searchText || undefined,
+        selectedUnitType: params.selectedUnitType || undefined,
+        selectedStatus: params.selectedStatus || undefined,
+        outstandingMin: params.outstandingMin ?? undefined,
+        outstandingMax: params.outstandingMax ?? undefined,
+      })
+      const blob = await apiClient.fetchPdf(`/api/reports/financial-export${query}`)
+      return downloadFileBlob(blob, 'Financial_Report.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    },
   },
 
   settings: {
