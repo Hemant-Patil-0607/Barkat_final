@@ -158,6 +158,42 @@ function num(v: unknown): number {
   return Number.isFinite(n) ? n : 0
 }
 
+/** CHG3-010: embed the project's latest letterhead asset (contain-fit) when one
+ * exists. Returns false on any failure so callers keep the text fallback. */
+async function tryDrawLetterheadImage(
+  ctx: Ctx,
+  projectId: number,
+  frameX: number,
+  frameY: number,
+  frameW: number,
+  frameH: number,
+): Promise<boolean> {
+  try {
+    const { getLatestAssetBuffer } = await import('./fileAssetService')
+    const asset = await getLatestAssetBuffer(projectId, 'letterhead')
+    if (!asset || !asset.bytes || asset.bytes.length === 0) return false
+    let img
+    try {
+      img = await ctx.doc.embedPng(asset.bytes)
+    } catch {
+      img = await ctx.doc.embedJpg(asset.bytes)
+    }
+    if (!img.width || !img.height) return false
+    const scale = Math.min(frameW / img.width, frameH / img.height)
+    const dw = img.width * scale
+    const dh = img.height * scale
+    ctx.page.drawImage(img, {
+      x: frameX + (frameW - dw) / 2,
+      y: frameY + (frameH - dh) / 2,
+      width: dw,
+      height: dh,
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Read-only DTO assembly. Enforces project isolation + Electron preconditions. */
 export async function buildLetterPdfData(letterId: number, projectIds?: number[] | null): Promise<LetterPdfData> {
   const letter = await prisma.maintenanceLetter.findUnique({
@@ -226,10 +262,14 @@ export async function renderMaintenanceLetterPdf(d: LetterPdfData): Promise<Uint
   const bannerTop = ctx.y + 4
   const bannerBottom = bannerTop - bannerH
   page.drawRectangle({ x: MARGIN, y: bannerBottom, width: CONTENT_W, height: bannerH, color: rgb(0.98, 0.98, 0.97) })
-  wrap(fonts.bold, societyName, CONTENT_W - 32, 24).slice(0, 2).forEach((line, i) => {
-    page.drawText(line, { x: MARGIN + 18, y: bannerTop - 34 - i * 24, size: 24, font: fonts.bold, color: C.SECONDARY })
-  })
-  page.drawText('Sector Maintenance Statement', { x: MARGIN + 18, y: bannerTop - 58, size: 10, font: fonts.bold, color: C.ACCENT })
+  // CHG3-010: project letterhead image when uploaded; otherwise the text fallback below.
+  const drewLetterhead = await tryDrawLetterheadImage(ctx, d.projectId, MARGIN, bannerBottom + 4, CONTENT_W, bannerH - 2)
+  if (!drewLetterhead) {
+    wrap(fonts.bold, societyName, CONTENT_W - 32, 24).slice(0, 2).forEach((line, i) => {
+      page.drawText(line, { x: MARGIN + 18, y: bannerTop - 34 - i * 24, size: 24, font: fonts.bold, color: C.SECONDARY })
+    })
+    page.drawText('Sector Maintenance Statement', { x: MARGIN + 18, y: bannerTop - 58, size: 10, font: fonts.bold, color: C.ACCENT })
+  }
   const subline = [
     d.sectorCode?.trim() ? `Sector ${d.sectorCode.trim()}` : null,
     regNo ? `Regd. No. ${regNo}` : null,
@@ -439,6 +479,7 @@ export async function renderMaintenanceLetterPdf(d: LetterPdfData): Promise<Uint
 
 export interface ReceiptPdfData {
   paymentId: number
+  projectId: number
   receiptNumber: string
   paymentDate: string
   financialYear: string
@@ -472,6 +513,7 @@ export async function buildReceiptPdfData(paymentId: number, projectIds?: number
 
   return {
     paymentId: payment.id,
+    projectId: payment.projectId,
     receiptNumber,
     paymentDate: payment.paymentDate instanceof Date ? payment.paymentDate.toISOString().slice(0, 10) : String(payment.paymentDate),
     financialYear: financialYear || '—',
@@ -495,10 +537,14 @@ export async function renderReceiptPdf(d: ReceiptPdfData): Promise<Uint8Array> {
   const bannerTop = ctx.y + 4
   const bannerBottom = bannerTop - bannerH
   page.drawRectangle({ x: MARGIN, y: bannerBottom, width: CONTENT_W, height: bannerH, color: rgb(0.98, 0.98, 0.97) })
-  wrap(fonts.bold, d.projectName || 'Barkat', CONTENT_W - 32, 24).slice(0, 2).forEach((line, i) => {
-    page.drawText(line, { x: MARGIN + 18, y: bannerTop - 34 - i * 24, size: 24, font: fonts.bold, color: C.SECONDARY })
-  })
-  page.drawText('Payment Receipt Statement', { x: MARGIN + 18, y: bannerTop - 58, size: 10, font: fonts.bold, color: C.ACCENT })
+  // CHG3-010: project letterhead image when uploaded; otherwise the text fallback below.
+  const drewReceiptLetterhead = await tryDrawLetterheadImage(ctx, d.projectId, MARGIN, bannerBottom + 4, CONTENT_W, bannerH - 2)
+  if (!drewReceiptLetterhead) {
+    wrap(fonts.bold, d.projectName || 'Barkat', CONTENT_W - 32, 24).slice(0, 2).forEach((line, i) => {
+      page.drawText(line, { x: MARGIN + 18, y: bannerTop - 34 - i * 24, size: 24, font: fonts.bold, color: C.SECONDARY })
+    })
+    page.drawText('Payment Receipt Statement', { x: MARGIN + 18, y: bannerTop - 58, size: 10, font: fonts.bold, color: C.ACCENT })
+  }
   const loc = [d.projectCity, d.projectState].filter(Boolean).join(', ')
   if (loc) {
     page.drawText(loc, { x: MARGIN + 18, y: bannerBottom + 20, size: 8.5, font: fonts.regular, color: C.TEXT })

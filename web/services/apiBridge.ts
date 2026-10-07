@@ -561,6 +561,19 @@ export const apiBridge = {
       ({ success: false, error: 'File operations not available in cloud mode' }),
     validateAssetFile: async (_p: string) =>
       ({ exists: false, isValidImage: false, path: _p, error: 'File validation not available in cloud mode' }),
+    // CHG3-010: private R2 asset upload via the files API (multipart field: file).
+    uploadAsset: async (projectId: number, assetType: string, file: File) => {
+      const form = new FormData()
+      form.append('file', file)
+      form.append('projectId', String(projectId))
+      form.append('assetType', assetType)
+      return apiClient.uploadFile<{ id: number; storageKey: string; mimeType: string; sizeBytes: number }>(
+        '/api/files/upload', form)
+    },
+    getAssetUrl: (id: number) =>
+      apiClient.get<{ url: string; expiresIn: number }>(`/api/files/${id}/url`),
+    deleteAsset: (id: number) =>
+      apiClient.del<{ success: boolean }>(`/api/files/${id}`),
   },
   dryRun: {
     previewImport: async () => ({ valid: false, conflicts: [], summary: { entities: {}, warnings: ['Not available in cloud mode'] } }),

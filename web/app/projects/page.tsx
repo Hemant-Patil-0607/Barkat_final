@@ -130,27 +130,6 @@ const getProjectDefaultSectorConfig = (
   letterhead_path: String(project?.letterhead_path || '').trim() || undefined
 })
 
-const normalizeAssetImageExtension = (selectedPath: string): string => {
-  const rawExtension = selectedPath.split('.').pop()?.trim().toLowerCase() || 'png'
-  if (rawExtension === 'jpeg') return 'jpg'
-  return ['png', 'jpg'].includes(rawExtension) ? rawExtension : 'png'
-}
-
-const buildVersionedAssetPath = (
-  directory: string,
-  fileStem: string,
-  extension: string
-): string => {
-  const safeStem =
-    fileStem
-      .trim()
-      .replace(/[^a-z0-9-_]+/gi, '-')
-      .replace(/-+/g, '-')
-      .replace(/^-|-$/g, '') || 'asset'
-
-  return `${directory}/${safeStem}-${Date.now()}.${extension}`
-}
-
 const TEMPLATE_OPTIONS = [
   {
     value: 'standard',
@@ -437,81 +416,45 @@ function ProjectsPageContent() {
     setIsModalOpen(true)
   }
 
-  const pickSectorQrFile = async (index: number): Promise<void> => {
+  // CHG3-010: cloud upload flow — file picker → private R2 asset → `r2:<id>`
+  // reference stored in the sector config (backend resolves it server-side).
+  const uploadSectorAssetFile = async (index: number, field: 'qr_code_path' | 'letterhead_path', assetType: string): Promise<void> => {
     try {
-      const selectedPath = await apiBridge.dialog.selectLocalFile({
-        title: 'Select Sector QR / Barcode Image',
-        filters: [
-          {
-            name: 'Image Files',
-            extensions: ['png', 'jpg', 'jpeg']
-          }
-        ]
-      })
-
-      if (selectedPath) {
-        // Copy file to app's user data directory
-        const fileName = selectedPath.split(/[\\/]/).pop() || 'file.png'
-        const targetDir = 'assets' // Relative to user data directory
-        const targetPath = `${targetDir}/${fileName}`
-        
-        // Use the backend to copy the file to app directory
-        const copyResult = await apiBridge.files.copyAssetFile(selectedPath, targetPath)
-        
-        if (copyResult.success) {
-          handleSectorConfigChange(index, 'qr_code_path', targetPath)
-          message.success('QR code added')
-        } else {
-          message.error(`Could not add the QR code: ${copyResult.error}`)
-        }
+      const projectId = editingProject?.id
+      if (!projectId) {
+        message.error('Save the project first, then upload images')
+        return
       }
+      const picked: File | null = await new Promise((resolve) => {
+        const input = document.createElement('input')
+        input.type = 'file'
+        input.accept = '.png,.jpg,.jpeg,image/png,image/jpeg'
+        input.onchange = () => resolve(input.files && input.files[0] ? input.files[0] : null)
+        input.oncancel = () => resolve(null)
+        input.click()
+      })
+      if (!picked) return
+      message.loading({ content: 'Uploading image...', key: 'asset_upload', duration: 0 })
+      const asset = await apiBridge.files.uploadAsset(projectId, assetType, picked)
+      handleSectorConfigChange(index, field, `r2:${asset.id}`)
+      message.success({ content: field === 'qr_code_path' ? 'QR code added' : 'Letterhead added. Save the project to apply it.', key: 'asset_upload' })
     } catch (error) {
-      console.error('Failed to pick sector QR file:', error)
-      message.error('Could not open the file picker')
+      console.error('Failed to upload sector image:', error)
+      message.error({ content: error instanceof Error ? error.message : 'Could not upload the image', key: 'asset_upload' })
     }
   }
 
+  const pickSectorQrFile = async (index: number): Promise<void> => {
+    await uploadSectorAssetFile(index, 'qr_code_path', 'qr')
+  }
+
   const pickSectorLetterheadFile = async (index: number): Promise<void> => {
-    try {
-      const selectedPath = await apiBridge.dialog.selectLocalFile({
-        title: 'Select Sector Letterhead Image',
-        filters: [
-          {
-            name: 'Image Files',
-            extensions: ['png', 'jpg', 'jpeg']
-          }
-        ]
-      })
-
-      if (selectedPath) {
-        const extension = normalizeAssetImageExtension(selectedPath)
-        const sectorCode = String(sectorConfigs[index]?.sector_code || index + 1)
-          .trim()
-          .toUpperCase() || String(index + 1)
-        const targetPath = buildVersionedAssetPath(
-          'assets/sector-letterheads',
-          `project-${editingProject?.id || 'draft'}-sector-${sectorCode}`,
-          extension
-        )
-        const copyResult = await apiBridge.files.copyAssetFile(selectedPath, targetPath)
-
-        if (copyResult.success) {
-          const hadPreviousLetterhead = Boolean(
-            String(sectorConfigs[index]?.letterhead_path || '').trim()
-          )
-          handleSectorConfigChange(index, 'letterhead_path', targetPath)
-          message.success(
-            hadPreviousLetterhead
-              ? 'Sector letterhead updated. Save the project to apply it.'
-              : 'Sector letterhead added. Save the project to apply it.'
-          )
-        } else {
-          message.error(`Could not add the letterhead: ${copyResult.error}`)
-        }
-      }
-    } catch (error) {
-      console.error('Failed to pick sector letterhead file:', error)
-      message.error('Could not open the file picker')
+    await uploadSectorAssetFile(index, 'letterhead_path', 'letterhead')
+    const hadPreviousLetterhead = Boolean(
+      String(sectorConfigs[index]?.letterhead_path || '').trim()
+    )
+    if (hadPreviousLetterhead) {
+      message.success('Sector letterhead updated. Save the project to apply it.')
     }
   }
 

@@ -21,6 +21,7 @@ import webhookRoutes from './routes/webhooks'
 import whatsappRoutes, { whatsappPublicRouter } from './routes/whatsapp'
 import backupRoutes from './routes/backup'
 import addonTemplateRoutes from './routes/addonTemplates'
+import filesRoutes from './routes/files'
 
 const app = express()
 
@@ -90,6 +91,7 @@ app.use('/api/reports', reportRoutes)
 app.use('/api/settings', settingRoutes)
   app.use('/api/backups', backupRoutes)
   app.use('/api/addon-templates', addonTemplateRoutes)
+  app.use('/api/files', filesRoutes)
 
 // 404 + error handler
 app.use(notFound)
