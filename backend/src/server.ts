@@ -22,6 +22,7 @@ import whatsappRoutes, { whatsappPublicRouter } from './routes/whatsapp'
 import backupRoutes from './routes/backup'
 import addonTemplateRoutes from './routes/addonTemplates'
 import filesRoutes from './routes/files'
+import databaseRoutes from './routes/database'
 
 const app = express()
 
@@ -92,6 +93,7 @@ app.use('/api/settings', settingRoutes)
   app.use('/api/backups', backupRoutes)
   app.use('/api/addon-templates', addonTemplateRoutes)
   app.use('/api/files', filesRoutes)
+  app.use('/api/database', databaseRoutes)
 
 // 404 + error handler
 app.use(notFound)

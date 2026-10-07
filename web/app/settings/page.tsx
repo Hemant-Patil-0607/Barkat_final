@@ -81,98 +81,109 @@ const Settings: React.FC = () => {
   }, [])
 
   const handleExport = async (): Promise<void> => {
+    // CHG3-011: server creates the cloud backup, browser downloads the artifact.
     try {
       setExporting(true)
-
-      const defaultFileName = await apiBridge.backup.getExportDefaultName()
-
-      const savePath = await apiBridge.dialog.saveFile({
-        title: 'Export Barkat Backup',
-        defaultPath: defaultFileName,
-        filters: [
-          { name: 'Barkat Backup Files', extensions: ['barkatbackup'] },
-          { name: 'SQLite Database Files', extensions: ['db', 'sqlite', 'backup'] },
-          { name: 'All Files', extensions: ['*'] }
-        ]
-      })
-
-      if (!savePath) {
-        message.info('Export canceled')
-        return
-      }
-
-      const result = await apiBridge.backup.exportBackup(savePath) as BackupExportResult
+      message.loading({ content: 'Creating backup...', key: 'backup_export', duration: 0 })
+      const result = await apiBridge.backup.exportBackup() as BackupExportResult
       if (!result.success || !result.backupPath) {
-        message.error(`Could not export the backup: ${result.error || 'Unknown error'}`)
+        message.error({ content: `Could not export the backup: ${result.error || 'Unknown error'}`, key: 'backup_export' })
         return
       }
-
-      message.success('Backup exported')
+      message.success({ content: 'Backup exported', key: 'backup_export' })
       void loadDiagnostics()
     } catch (err: unknown) {
       const error = err as Error
-      message.error('Could not export the backup: ' + error.message)
+      message.error({ content: 'Could not export the backup: ' + error.message, key: 'backup_export' })
     } finally {
       setExporting(false)
     }
   }
 
   const handleImport = async (): Promise<void> => {
+    // CHG3-011: file picker → server preview → explicit confirm → transactional restore.
+    const picked: File | null = await new Promise((resolve) => {
+      const input = document.createElement('input')
+      input.type = 'file'
+      input.accept = '.json,.enc,application/json,application/octet-stream'
+      input.onchange = () => resolve(input.files && input.files[0] ? input.files[0] : null)
+      input.oncancel = () => resolve(null)
+      input.click()
+    })
+    if (!picked) return
     try {
       setImporting(true)
-      const result = await apiBridge.dialog.selectLocalFile({
-        title: 'Select Barkat Backup File',
-        filters: [
-          { name: 'Barkat Backup Files', extensions: ['barkatbackup'] },
-          { name: 'SQLite Database Files', extensions: ['db', 'sqlite', 'backup'] },
-          { name: 'All Files', extensions: ['*'] }
-        ]
-      })
-
-      if (result) {
-        const importResult = await apiBridge.backup.restoreBackup(result) as BackupRestoreResult
-
-        if (importResult.success) {
-          await loadDiagnostics()
-          message.success(
-            importResult.requiresRestart
-              ? 'Backup imported. Restart the app to finish restoring it.'
-              : 'Backup imported. Refreshing the workspace...'
-          )
-          if (!importResult.requiresRestart) {
-            window.setTimeout(() => {
-              window.location.reload()
-            }, 400)
-          }
-        } else {
-          message.error(`Could not import the backup: ${importResult.error}`)
-        }
+      message.loading({ content: 'Validating backup...', key: 'backup_import', duration: 0 })
+      const preview = await apiBridge.backup.restoreBackup(picked) as BackupRestoreResult & {
+        counts?: Record<string, number>
+        warnings?: string[]
+        errors?: string[]
       }
+      if (!preview.success) {
+        message.error({ content: `Could not import the backup: ${preview.error}`, key: 'backup_import' })
+        return
+      }
+      const total = Object.values(preview.counts || {}).reduce((s, n) => s + Number(n || 0), 0)
+      Modal.confirm({
+        title: 'Restore this backup?',
+        content: `The backup contains ${total} record(s). Restoring replaces the current cloud dataset (a safety backup is taken first). This cannot be undone.${preview.warnings && preview.warnings.length > 0 ? ` Warnings: ${preview.warnings.join('; ')}` : ''}`,
+        okText: 'Restore',
+        okType: 'danger',
+        cancelText: 'Cancel',
+        onOk: async () => {
+          try {
+            message.loading({ content: 'Restoring backup...', key: 'backup_import', duration: 0 })
+            const result = await apiBridge.backup.commitRestore(picked) as BackupRestoreResult
+            if (result.success) {
+              await loadDiagnostics()
+              message.success({ content: 'Backup restored. Refreshing the workspace...', key: 'backup_import' })
+              window.setTimeout(() => {
+                window.location.reload()
+              }, 400)
+            } else {
+              message.error({ content: `Could not import the backup: ${result.error}`, key: 'backup_import' })
+            }
+          } catch (err: unknown) {
+            const error = err as Error
+            message.error({ content: 'Could not import the backup: ' + error.message, key: 'backup_import' })
+          }
+        },
+      })
     } catch (err: unknown) {
       const error = err as Error
-      message.error('Could not import the backup: ' + error.message)
+      message.error({ content: 'Could not import the backup: ' + error.message, key: 'backup_import' })
     } finally {
       setImporting(false)
     }
   }
 
   const handleDatabaseRepair = async (): Promise<void> => {
-    setRepairing(true)
-    try {
-      const results = await apiBridge.database.repair()
-      setRepairResults(results)
-      setIsRepairModalOpen(true)
-      if (results.success) {
-        message.success('Database check complete')
-      } else {
-        message.error('Could not repair the database')
-      }
-    } catch (err: unknown) {
-      const error = err as Error
-      message.error('Could not repair the database: ' + error.message)
-    } finally {
-      setRepairing(false)
-    }
+    // CHG3-011: destructive cleanup runs only after explicit confirmation.
+    Modal.confirm({
+      title: 'Check & repair the database?',
+      content: 'The check is read-only. Repair removes orphaned rows that reference deleted records. A safety backup is taken first. Continue?',
+      okText: 'Check & Repair',
+      okType: 'danger',
+      cancelText: 'Cancel',
+      onOk: async () => {
+        setRepairing(true)
+        try {
+          const results = await apiBridge.database.repair()
+          setRepairResults(results)
+          setIsRepairModalOpen(true)
+          if (results.success) {
+            message.success('Database check complete')
+          } else {
+            message.error('Could not repair the database')
+          }
+        } catch (err: unknown) {
+          const error = err as Error
+          message.error('Could not repair the database: ' + error.message)
+        } finally {
+          setRepairing(false)
+        }
+      },
+    })
   }
 
   const handleChangePassword = async (values: { currentPassword: string; newPassword: string; confirmPassword: string }): Promise<void> => {

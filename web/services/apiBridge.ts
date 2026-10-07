@@ -436,12 +436,26 @@ const cloud = {
       const d = new Date().toISOString().slice(0, 10)
       return Promise.resolve(`barkat-backup-${d}.json`)
     },
-    exportBackup: async (_path: string) => {
-      const result = await apiClient.post<{ id: string; key: string; sizeBytes: number }>('/api/backups/')
-      return { success: true, backupPath: result.key, size: result.sizeBytes }
+    exportBackup: async (_path?: string) => {
+      // CHG3-011: server creates the cloud backup, browser downloads the artifact.
+      const created = await apiClient.post<{ id: string; key: string; sizeBytes: number }>('/api/backups/')
+      const blob = await apiClient.fetchPdf(`/api/backups/${created.id}/download`)
+      const name = created.key.split('/').pop() || 'barkat-backup.json'
+      return { success: true, backupPath: downloadFileBlob(blob, name, 'application/json'), size: created.sizeBytes }
     },
-    restoreBackup: (_path: string) =>
-      Promise.reject(new Error('Cloud restore not available')),
+    restoreBackup: async (file: File) => {
+      // CHG3-011: server-side preview (no writes); caller confirms before commitRestore.
+      const form = new FormData()
+      form.append('file', file)
+      return apiClient.uploadFile<unknown>('/api/backups/restore/preview', form)
+    },
+    commitRestore: async (file: File) => {
+      // CHG3-011: validated commit — safety backup, transaction, verification.
+      const form = new FormData()
+      form.append('file', file)
+      form.append('confirm', 'true')
+      return apiClient.uploadFile<unknown>('/api/backups/restore', form)
+    },
     createBackup: async () => {
       const result = await apiClient.post<{ id: string; key: string; sizeBytes: number }>('/api/backups/')
       return { success: true, backupPath: result.key }
@@ -506,11 +520,8 @@ const cloud = {
   },
 
   database: {
-    repair: async () => ({
-      success: false,
-      violations: [] as Array<{ table: string; rowid: number; parent: string; fkid: number }>,
-      logs: ['Database repair not available in cloud mode'],
-    }),
+    repair: async () =>
+      apiClient.post<{ success: boolean; violations: Array<{ table: string; rowid: number; parent: string; fkid: number }>; logs: string[] }>('/api/database/repair', { confirm: true }),
   },
 
   system: {
