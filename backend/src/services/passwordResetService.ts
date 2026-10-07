@@ -2,10 +2,14 @@ import crypto from 'crypto'
 import bcrypt from 'bcryptjs'
 import { prisma } from '../db/prisma'
 import { AppError } from '../middleware/error'
+import { logger } from '../utils/logger'
+import { buildResetUrl, sendPasswordResetEmail } from './emailService'
 
 function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex')
 }
+
+export const PASSWORD_RESET_EXPIRY_MINUTES = 15
 
 export async function requestPasswordReset(
   email: string
@@ -17,16 +21,24 @@ export async function requestPasswordReset(
 
   const raw = crypto.randomBytes(32).toString('hex')
   const tokenHash = hashToken(raw)
-  const expiresAt = new Date(Date.now() + 15 * 60 * 1000) // 15m
+  const expiresAt = new Date(Date.now() + PASSWORD_RESET_EXPIRY_MINUTES * 60 * 1000)
 
   await prisma.passwordResetToken.create({ data: { userId: user.id, tokenHash, expiresAt } })
 
-  // In dev, return token directly; in prod, send via email (log for now)
-  if (process.env.NODE_ENV !== 'production') {
+  // Local development convenience: return the token directly so the existing
+  // Electron/Web forgot-password flows keep working without email delivery.
+  // Fail-closed: only an explicit development NODE_ENV takes this path.
+  // Production (and any unset/unknown environment) NEVER returns the token.
+  if (process.env.NODE_ENV === 'development') {
     return { token: raw }
   }
-  // TODO: send email via provider
-  console.log(`[PASSWORD_RESET] token for ${email}: ${raw} (expires ${expiresAt.toISOString()})`)
+  try {
+    const resetUrl = buildResetUrl(raw)
+    await sendPasswordResetEmail({ to: user.email, resetUrl, expiresMinutes: PASSWORD_RESET_EXPIRY_MINUTES })
+  } catch {
+    // Never leak the token or delivery internals; the generic response stands.
+    logger.error({ email: user.email }, 'password reset delivery failed')
+  }
   return generic
 }
 
