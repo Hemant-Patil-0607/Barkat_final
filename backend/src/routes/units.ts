@@ -1,7 +1,9 @@
 import { Router } from 'express'
 import { authenticate } from '../middleware/auth'
 import { requirePermission } from '../middleware/rbac'
+import { uploadSingle } from '../middleware/upload'
 import * as unitService from '../services/unitService'
+import * as importService from '../services/importService'
 
 const router = Router()
 router.use(authenticate)
@@ -31,6 +33,28 @@ router.delete('/:id', requirePermission('units:delete'), async (req, res, next) 
 
 router.post('/bulk-delete', requirePermission('units:delete'), async (req, res, next) => {
   try { await unitService.bulkDeleteUnits(req.body.ids ?? req.body, req.user!.projectIds); res.json({ success: true }) } catch (e) { next(e) }
+})
+
+// Units Excel import (CHG3-009) — multipart file, strict validation, single
+// transaction on commit. ?dryRun=true returns per-row preview without writing.
+router.post('/import', requirePermission('units:write'), uploadSingle, async (req, res, next) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Excel file is required (field: file)', code: 'VALIDATION_ERROR' })
+    const projectId = Number(req.body.projectId)
+    const dryRun = req.query.dryRun === 'true' || req.body.dryRun === 'true'
+    res.json(await importService.importUnitsFile(req.file.buffer, req.file.originalname, projectId, dryRun, req.user!.projectIds))
+  } catch (e) { next(e) }
+})
+
+// Ledger Excel import (CHG3-009) — units upsert + year letters + add-ons,
+// same transactional semantics as the desktop importLedger flow.
+router.post('/import-ledger', requirePermission('units:write'), requirePermission('letters:write'), uploadSingle, async (req, res, next) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Excel file is required (field: file)', code: 'VALIDATION_ERROR' })
+    const projectId = Number(req.body.projectId)
+    const dryRun = req.query.dryRun === 'true' || req.body.dryRun === 'true'
+    res.json(await importService.importLedgerFile(req.file.buffer, req.file.originalname, projectId, dryRun, req.user!.projectIds))
+  } catch (e) { next(e) }
 })
 
 export default router

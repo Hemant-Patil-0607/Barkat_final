@@ -189,7 +189,26 @@ export const apiClient = {
   put: <T>(path: string, body?: unknown) => httpFetch<T>(path, { method: 'PUT', body: body ? JSON.stringify(body) : undefined }),
   patch: <T>(path: string, body?: unknown) => httpFetch<T>(path, { method: 'PATCH', body: body ? JSON.stringify(body) : undefined }),
   del: <T>(path: string) => httpFetch<T>(path, { method: 'DELETE' }),
-  /** Binary download (PDF) with the same base-URL + Bearer auth as httpFetch */
+  /** Multipart file upload with the same base-URL + Bearer auth (no JSON assumption) */
+  uploadFile: async <T>(path: string, formData: FormData): Promise<T> => {
+    const baseUrl = getApiBaseUrl()
+    if (!baseUrl) throw new Error('API base URL not configured')
+    const token = getAuthToken()
+    const headers: Record<string, string> = {}
+    if (token) headers['Authorization'] = `Bearer ${token}`
+    const res = await fetch(`${baseUrl}${path}`, { method: 'POST', headers, body: formData })
+    if (!res.ok) {
+      const body = await res.text()
+      let message = body
+      try {
+        const json = JSON.parse(body) as { error?: string; message?: string }
+        message = json.error ?? json.message ?? body
+      } catch { /* use raw body */ }
+      throw new Error(message || `HTTP ${res.status}`)
+    }
+    return normalizeKeys(await res.json()) as T
+  },
+  /** Binary download (PDF/XLSX) with the same base-URL + Bearer auth as httpFetch */
   fetchPdf: async (path: string): Promise<Blob> => {
     const baseUrl = getApiBaseUrl()
     if (!baseUrl) throw new Error('API base URL not configured')

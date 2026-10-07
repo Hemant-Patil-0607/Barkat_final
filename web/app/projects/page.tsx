@@ -37,7 +37,7 @@ import {
   ExclamationCircleOutlined,
   ToolOutlined
 } from '@ant-design/icons'
-import { readExcelWorkbook } from '@/utils/excelReader'
+import { StandardWorkbookParseResult } from '@/utils/standardWorkbook'
 import { showCompletionWithNextStep } from '@/utils/workflowGuidance'
 import MaintenanceRateModal from '@/components/MaintenanceRateModal'
 import ActionMenuButton from '@/components/shared/ActionMenuButton'
@@ -45,7 +45,6 @@ import FilterPanel, {
   createSearchFilter,
   createSelectFilter
 } from '@/components/shared/FilterPanel'
-import { parseStandardWorkbook, StandardWorkbookParseResult } from '@/utils/standardWorkbook'
 import { getCurrentFinancialYear, getUpcomingFinancialYear } from '@/utils/financialYear'
 import { useWorkingFinancialYear } from '@/contexts/WorkingFinancialYearContext'
 import { Project, ProjectChargesConfig, ProjectSectorPaymentConfig, ProjectSetupSummary } from '@/types'
@@ -545,8 +544,8 @@ function ProjectsPageContent() {
       setImportResults([])
       setShowImportSummary(false)
       message.loading({ content: 'Reading standard workbook...', key: 'excel_read' })
-      const workbook = await readExcelWorkbook(file)
-      const parsedWorkbook = parseStandardWorkbook(workbook)
+      // CHG3-009: server-side parse + preview (no writes until confirmed)
+      const parsedWorkbook = (await apiBridge.projects.previewStandardWorkbook(file)) as unknown as StandardWorkbookParseResult
 
       if (parsedWorkbook.projects.length === 0) {
         const blockerText =
@@ -589,13 +588,13 @@ function ProjectsPageContent() {
     try {
       const results: StandardWorkbookProjectImportResult[] = []
       for (const projectPreview of preview.projects) {
-        const result = await apiBridge.projects.importStandardWorkbookProject({
+        const result = (await apiBridge.projects.importStandardWorkbookProject({
           project: projectPreview.project,
           sector_configs: projectPreview.sector_configs,
           rates: projectPreview.rates,
           payments: projectPreview.payments,
           rows: projectPreview.rows
-        })
+        })) as unknown as StandardWorkbookProjectImportResult
         results.push(result)
       }
 

@@ -243,8 +243,14 @@ const cloud = {
       apiClient.get<ProjectChargesConfig>(`/api/projects/${projectId}/charges-config`),
     saveChargesConfig: (config: ProjectChargesConfig) =>
       apiClient.put<ProjectChargesConfig>(`/api/projects/${config.project_id}/charges-config`, config),
-    importStandardWorkbookProject: (_payload: unknown) =>
-      Promise.reject(new Error('Standard workbook import not available in cloud mode')),
+    importStandardWorkbookProject: (payload: unknown) =>
+      apiClient.post<unknown>('/api/projects/import-workbook', payload),
+    previewStandardWorkbook: (file: File) => {
+      // CHG3-009: server-side parse + preview (no writes)
+      const form = new FormData()
+      form.append('file', file)
+      return apiClient.uploadFile<unknown>('/api/projects/import-workbook/preview', form)
+    },
     bulkDelete: (ids: number[]) =>
       Promise.all(ids.map((id) => apiClient.del<{ success: boolean }>(`/api/projects/${id}`))).then(() => ({ success: true })),
     getAddonTemplates: (projectId: number) =>
@@ -276,10 +282,22 @@ const cloud = {
       apiClient.post<{ success: boolean }>('/api/units/bulk-delete', { ids }),
     bulkCreate: (_units: Unit[]) =>
       Promise.reject(new Error('Bulk create not available in cloud mode')),
-    importUnits: (_units: Unit[]) =>
-      Promise.reject(new Error('Import units not available in cloud mode')),
-    importLedger: (_params: unknown) =>
-      Promise.reject(new Error('Import ledger not available in cloud mode')),
+    importUnits: (projectId: number, file: File, dryRun: boolean) => {
+      // CHG3-009: server-side Excel parse + validate + transactional import
+      const form = new FormData()
+      form.append('file', file)
+      form.append('projectId', String(projectId))
+      const q = dryRun ? '?dryRun=true' : ''
+      return apiClient.uploadFile<unknown>(`/api/units/import${q}`, form)
+    },
+    importLedger: (projectId: number, file: File, dryRun: boolean) => {
+      // CHG3-009: server-side Excel parse + validate + transactional import
+      const form = new FormData()
+      form.append('file', file)
+      form.append('projectId', String(projectId))
+      const q = dryRun ? '?dryRun=true' : ''
+      return apiClient.uploadFile<unknown>(`/api/units/import-ledger${q}`, form)
+    },
   },
 
   letters: {

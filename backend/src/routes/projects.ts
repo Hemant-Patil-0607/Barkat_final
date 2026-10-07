@@ -1,7 +1,9 @@
 import { Router } from 'express'
 import { authenticate } from '../middleware/auth'
 import { requirePermission } from '../middleware/rbac'
+import { uploadSingle } from '../middleware/upload'
 import * as projectService from '../services/projectService'
+import * as workbookImportService from '../services/workbookImportService'
 
 const router = Router()
 router.use(authenticate)
@@ -79,6 +81,31 @@ router.get('/setup-summaries', requirePermission('projects:read'), async (req, r
     res.json(await projectService.getSetupSummaries(req.user!.projectIds, fy))
   } catch (e) { next(e) }
 })
+
+// Standard-workbook import preview (CHG3-009) — parses the uploaded file and
+// returns projects/rows/rates/payments with warnings + blockers. No writes.
+router.post('/import-workbook/preview', requirePermission('projects:write'), uploadSingle, async (req, res, next) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Excel file is required (field: file)', code: 'VALIDATION_ERROR' })
+    res.json(await workbookImportService.previewWorkbookFile(req.file.buffer, req.file.originalname))
+  } catch (e) { next(e) }
+})
+
+// Standard-workbook import commit (CHG3-009) — validates the full payload,
+// then commits project + sectors + ledger + rates + payments atomically.
+// Any failure rolls back everything: no partial writes.
+router.post(
+  '/import-workbook',
+  requirePermission('projects:write'),
+  requirePermission('units:write'),
+  requirePermission('letters:write'),
+  requirePermission('payments:write'),
+  async (req, res, next) => {
+    try {
+      res.json(await workbookImportService.commitWorkbookProject(req.body, req.user!.projectIds))
+    } catch (e) { next(e) }
+  },
+)
 
 router.get('/:id/setup-summary', requirePermission('projects:read'), async (req, res, next) => {
   try {
