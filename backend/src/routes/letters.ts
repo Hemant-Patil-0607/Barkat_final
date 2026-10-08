@@ -68,9 +68,13 @@ router.post('/detailed-calculation', requirePermission('letters:read'), async (r
     const pid = Number(project_id)
 
     if (!uid || !fy || !pid) return res.status(400).json({ error: 'unit_id, financial_year, project_id required' })
+    if (req.user!.projectIds && !req.user!.projectIds.includes(pid)) {
+      return res.status(403).json({ error: 'Access denied', code: 'FORBIDDEN' })
+    }
 
     const unit = await require('../db/prisma').prisma.unit.findUnique({ where: { id: uid } })
     if (!unit) return res.status(404).json({ error: 'Unit not found' })
+    if (unit.projectId !== pid) return res.status(404).json({ error: 'Unit not found' })
 
     const rate = await require('../db/prisma').prisma.maintenanceRate.findFirst({
       where: { projectId: pid, financialYear: fy, OR: [{ unitType: unit.unitType }, { unitType: 'All' }] },
@@ -97,24 +101,44 @@ router.post('/detailed-calculation', requirePermission('letters:read'), async (r
     const penaltyPct = Number(chargesConfig?.penaltyPercentage ?? rate.penaltyPercentage ?? 0)
     const discountPct = Number(chargesConfig?.earlyPaymentDiscountPercentage ?? 0)
 
-    // Arrears from previous FY letters
-    const prevLetters = await require('../db/prisma').prisma.maintenanceLetter.findMany({
-      where: { unitId: uid, financialYear: { lt: fy } },
-      orderBy: { financialYear: 'asc' },
+    // Arrears from previous FY letters (mirror of Electron's
+    // calculateArrearsBreakdownForCurrentFinancialYear + stored-vs-computed
+    // selection from generateDetailedLetter).
+    const { normalizeMoney } = require('../utils/money') as typeof import('../utils/money')
+    const { getArrearsBreakdownEntries, getSourceArrearsHistoryEntries } =
+      require('../services/letterService') as typeof import('../services/letterService')
+    const unitType = unit.unitType as string | undefined
+    const computedBreakdown = await getArrearsBreakdownEntries({
+      projectId: pid,
+      unitId: uid,
+      targetFinancialYear: fy,
+      unitType,
+      fallbackPenalty: Number(chargesConfig?.penaltyPercentage ?? 0),
     })
-    let totalArrears = 0
-    const arrears_breakdown: Array<{ financial_year: string; outstanding: number; penalty: number }> = []
-    for (const pl of prevLetters) {
-      const paid = await require('../db/prisma').prisma.payment.aggregate({
-        where: { letterId: pl.id, paymentStatus: 'Received' },
-        _sum: { paymentAmount: true },
-      })
-      const outstanding = Math.max(0, Number(pl.finalAmount) - Number(paid._sum.paymentAmount ?? 0))
-      if (outstanding > 0) {
-        const penalty = outstanding * (penaltyPct / 100)
-        totalArrears += outstanding + penalty
-        arrears_breakdown.push({ financial_year: pl.financialYear, outstanding, penalty })
+    const sourceArrearsHistory = await getSourceArrearsHistoryEntries({
+      projectId: pid,
+      unitId: uid,
+      targetFinancialYear: fy,
+      unitType,
+      fallbackPenalty: Number(chargesConfig?.penaltyPercentage ?? 0),
+    })
+    const computedTotal = normalizeMoney(
+      computedBreakdown.reduce((s, e) => s + e.total_with_penalty, 0),
+    )
+    const existingLetter = await require('../db/prisma').prisma.maintenanceLetter.findUnique({
+      where: { unitId_financialYear: { unitId: uid, financialYear: fy } },
+    })
+    let arrears_breakdown: Array<{ financial_year: string; outstanding?: number; amount: number; penalty: number; total_with_penalty?: number }> =
+      computedBreakdown.map((e) => ({ ...e, outstanding: e.amount }))
+    let totalArrears = computedTotal
+    if (existingLetter) {
+      const storedTotal = normalizeMoney(Number((existingLetter as unknown as { arrears: unknown }).arrears ?? 0))
+      if (storedTotal <= 0) {
+        arrears_breakdown = []
+      } else if (Math.abs(storedTotal - computedTotal) > 0.01) {
+        arrears_breakdown = [{ financial_year: 'Brought Forward', amount: storedTotal, penalty: 0, total_with_penalty: storedTotal }]
       }
+      totalArrears = storedTotal
     }
 
     const totalBeforeDiscount = totalCurrentCharges + totalArrears
@@ -125,6 +149,7 @@ router.post('/detailed-calculation', requirePermission('letters:read'), async (r
     res.json({
       unit_details: { unit_number: unit.unitNumber, owner_name: unit.ownerName, plot_area: Number(unit.areaSqft), rate_per_sqft: Number(rate.ratePerSqft) },
       arrears_breakdown,
+      source_arrears_history: sourceArrearsHistory,
       penalty_percentage: penaltyPct,
       discount_percentage: discountPct,
       due_date: null,

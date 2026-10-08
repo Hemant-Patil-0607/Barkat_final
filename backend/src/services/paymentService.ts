@@ -55,11 +55,14 @@ export async function createPayment(data: Record<string, unknown>, projectIds?: 
       paymentDate: data.payment_date ? new Date(data.payment_date as string) : new Date(),
       paymentAmount: amount as never,
       financialYear: fy,
-      paymentMode: (data.payment_mode ?? data.paymentMode as string) || 'Cash',
-      referenceNumber: (data.reference_number ?? data.referenceNumber as string) || null,
-      chequeNumber: (data.cheque_number ?? data.chequeNumber as string) || null,
+      // CHG3-013 note: pre-existing tsc sloppiness (`as` binds tighter than
+      // `??`, so the left operand kept its `{}` type). Parentheses preserve
+      // the exact runtime evaluation; proper cleanup belongs to CHG3-035.
+      paymentMode: (data.payment_mode ?? data.paymentMode) as string || 'Cash',
+      referenceNumber: (data.reference_number ?? data.referenceNumber) as string || null,
+      chequeNumber: (data.cheque_number ?? data.chequeNumber) as string || null,
       remarks: (data.remarks as string) || null,
-      paymentStatus: (data.payment_status ?? data.paymentStatus as string) || 'Received',
+      paymentStatus: (data.payment_status ?? data.paymentStatus) as string || 'Received',
       gateway: 'manual',
     },
   })

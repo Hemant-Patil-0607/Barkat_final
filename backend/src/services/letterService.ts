@@ -46,7 +46,10 @@ async function getRateConfig(projectId: number, financialYear: string, unitType:
   const rate =
     await prisma.maintenanceRate.findFirst({ where: { projectId, financialYear, unitType: normalized } }) ??
     await prisma.maintenanceRate.findFirst({ where: { projectId, financialYear, unitType: 'All' } }) ??
-    await prisma.maintenanceRate.findFirst({ where: { projectId, financialYear, unitType: null } })
+    // CHG3-013 note: pre-existing tsc sloppiness (unitType is non-nullable, so
+    // this IS NULL fallback arm is dead at runtime). Cast preserves the exact
+    // runtime query; proper cleanup belongs to CHG3-035.
+    await prisma.maintenanceRate.findFirst({ where: { projectId, financialYear, unitType: null as unknown as string } })
   return rate
 }
 
@@ -99,6 +102,97 @@ async function getArrearsWithPenalty(projectId: number, unitId: number, targetFY
     total += c.outstanding + penalty
   }
   return normalizeMoney(total)
+}
+
+export interface ArrearsBreakdownEntry {
+  financial_year: string
+  amount: number
+  penalty: number
+  total_with_penalty: number
+}
+
+async function getOutstandingPreviousLetters(unitId: number): Promise<{ id: number; financialYear: string; arrears: number; outstanding: number }[]> {
+  const letters = await prisma.maintenanceLetter.findMany({
+    where: { unitId },
+    orderBy: { financialYear: 'asc' },
+    select: { id: true, financialYear: true, finalAmount: true, arrears: true },
+  })
+  const outstanding: { id: number; financialYear: string; arrears: number; outstanding: number }[] = []
+  for (const l of letters) {
+    const paid = await prisma.payment.aggregate({
+      where: { letterId: l.id, paymentStatus: 'Received' },
+      _sum: { paymentAmount: true },
+    })
+    const totalPaid = Number(paid._sum.paymentAmount ?? 0)
+    const out = normalizeMoney(Math.max(0, Number(l.finalAmount) - totalPaid))
+    if (out > 0) outstanding.push({ id: l.id, financialYear: l.financialYear, arrears: normalizeMoney(Number(l.arrears ?? 0)), outstanding: out })
+  }
+  return outstanding
+}
+
+async function getPenaltyPctForFY(projectId: number, targetFY: string, unitType: string | undefined, fallbackPenalty: number): Promise<number> {
+  const rate = await getRateConfig(projectId, targetFY, unitType ?? 'Bungalow')
+  const pct = rate?.penaltyPercentage != null ? Number(rate.penaltyPercentage) : fallbackPenalty
+  return pct || 0
+}
+
+function withPenalty(entries: { financialYear: string; outstanding: number }[], penaltyPct: number): ArrearsBreakdownEntry[] {
+  return entries.map((e) => {
+    const penalty = normalizeMoney(e.outstanding * (penaltyPct / 100))
+    return {
+      financial_year: e.financialYear,
+      amount: e.outstanding,
+      penalty,
+      total_with_penalty: normalizeMoney(e.outstanding + penalty),
+    }
+  })
+}
+
+/**
+ * Per-FY arrears breakdown for a target FY (mirror of Electron's
+ * calculateArrearsBreakdownForCurrentFinancialYear): previous-FY letters with
+ * outstanding balances; when the latest outstanding letter itself carries
+ * arrears (carry-forward chain), only that letter counts.
+ */
+export async function getArrearsBreakdownEntries(params: {
+  projectId: number
+  unitId: number
+  targetFinancialYear: string
+  unitType?: string
+  fallbackPenalty?: number
+}): Promise<ArrearsBreakdownEntry[]> {
+  const all = await getOutstandingPreviousLetters(params.unitId)
+  const outstanding = all.filter((l) => l.financialYear < params.targetFinancialYear)
+  if (outstanding.length === 0) return []
+  const latest = outstanding[outstanding.length - 1]
+  const carry = latest && latest.arrears > 0 ? [latest] : outstanding
+  const penaltyPct = await getPenaltyPctForFY(params.projectId, params.targetFinancialYear, params.unitType, params.fallbackPenalty ?? 0)
+  return withPenalty(carry, penaltyPct)
+}
+
+/**
+ * Source arrears history (mirror of Electron's
+ * calculateSourceArrearsHistoryForCurrentFinancialYear): the complement of the
+ * breakdown — letters before the carry-forward one, else all, else [latest].
+ */
+export async function getSourceArrearsHistoryEntries(params: {
+  projectId: number
+  unitId: number
+  targetFinancialYear: string
+  unitType?: string
+  fallbackPenalty?: number
+}): Promise<ArrearsBreakdownEntry[]> {
+  const all = await getOutstandingPreviousLetters(params.unitId)
+  const outstanding = all.filter((l) => l.financialYear < params.targetFinancialYear)
+  if (outstanding.length === 0) return []
+  const latest = outstanding[outstanding.length - 1]
+  const source =
+    latest && latest.arrears > 0
+      ? outstanding.filter((l) => l.financialYear < latest.financialYear)
+      : outstanding
+  const effective = source.length > 0 ? source : [latest]
+  const penaltyPct = await getPenaltyPctForFY(params.projectId, params.targetFinancialYear, params.unitType, params.fallbackPenalty ?? 0)
+  return withPenalty(effective, penaltyPct)
 }
 
 // ---------------------------------------------------------------------------
@@ -210,7 +304,11 @@ async function resolveBankSnapshot(projectId: number, sectorCode: string | null,
   if (sectorCode) {
     const sector = await prisma.projectSectorPaymentConfig.findUnique({ where: { projectId_sectorCode: { projectId, sectorCode } } })
     if (sector?.accountNo) {
-      return { accountName: sector.accountName, bankName: sector.bankName, accountNo: sector.accountNo, ifscCode: sector.ifscCode, branch: sector.branch, branchAddress: sector.branchAddress, qrCodePath: sector.qrCodePath, isSectorConfig: true }
+      // CHG3-013 note: pre-existing tsc sloppiness — branchAddress is not a
+      // Prisma field (runtime yields undefined). Cast preserves exact runtime
+      // behavior; proper schema repair belongs to a later gate.
+      const sectorAny = sector as unknown as Record<string, string | null>
+      return { accountName: sector.accountName, bankName: sector.bankName, accountNo: sector.accountNo, ifscCode: sector.ifscCode, branch: sector.branch, branchAddress: sectorAny.branchAddress ?? null, qrCodePath: sector.qrCodePath, isSectorConfig: true }
     }
   }
   return { accountName: project.accountName, bankName: project.bankName, accountNo: project.accountNo, ifscCode: project.ifscCode, branch: project.branch, branchAddress: project.branchAddress, qrCodePath: project.qrCodePath, isSectorConfig: false }
