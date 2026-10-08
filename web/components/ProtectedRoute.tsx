@@ -3,7 +3,6 @@ import React, { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { Spin } from 'antd'
 import { useAuth } from '@/contexts/AuthContext'
-import { isCloudMode } from '@/services/apiClient'
 
 interface ProtectedRouteProps {
   children: React.ReactNode
@@ -16,7 +15,6 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, permission, r
   const { isAuthenticated, isLoading, hasPermission, hasRole } = useAuth()
 
   useEffect(() => {
-    if (!isCloudMode()) return
     if (isLoading) return
 
     if (!isAuthenticated) {
@@ -27,11 +25,6 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, permission, r
       router.push('/')
     }
   }, [isAuthenticated, isLoading, permission, role, hasPermission, hasRole, router])
-
-  // Offline mode (no API URL) — bypass auth entirely
-  if (!isCloudMode()) {
-    return <>{children}</>
-  }
 
   if (isLoading) {
     return (

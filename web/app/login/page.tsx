@@ -59,13 +59,16 @@ export default function LoginPage() {
         <Card style={{ width: 420, borderRadius: 20 }}>
           <Space direction="vertical" size={16} style={{ width: '100%', textAlign: 'center' }}>
             <Title level={3} style={{ margin: 0, color: '#2D7A5E' }}>Barkat</Title>
-            <Text type="secondary">Offline Mode — No login required</Text>
+            <Alert
+              type="error"
+              message="Cloud mode not configured"
+              description="Set NEXT_PUBLIC_API_URL in your environment or configure barkat_api_url in localStorage to enable cloud login. The browser application requires a configured API endpoint."
+              showIcon
+              style={{ textAlign: 'left' }}
+            />
             <Text type="secondary" style={{ fontSize: 12 }}>
-              Configure <code>barkat_api_url</code> in localStorage or set <code>NEXT_PUBLIC_API_URL</code> in your environment to enable cloud login.
+              This is the browser/web build. For local offline use, run the Electron desktop application.
             </Text>
-            <Button type="primary" block onClick={() => router.replace('/')}>
-              Continue to Dashboard
-            </Button>
           </Space>
         </Card>
       </div>
