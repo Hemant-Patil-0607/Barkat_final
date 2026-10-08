@@ -9,6 +9,7 @@
  */
 
 import { apiClient, buildQuery } from './apiClient'
+import type { LetterRecalculationContext } from '@/types'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -496,15 +497,16 @@ const cloud = {
         unit_id: unitId,
         financial_year: financialYear,
       }),
-    generatePdf: (projectId: number, unitId: number, financialYear: string) =>
-      apiClient.post<Record<string, unknown>>('/api/letters/detailed-calculation', {
-        project_id: projectId,
-        unit_id: unitId,
-        financial_year: financialYear,
-      }).then(() => {
-        // Return a reference — full PDF rendering needs backend service
-        return `cloud:detailed:${projectId}:${unitId}:${financialYear}:pdf`
-      }),
+    generatePdf: (projectId: number, unitId: number, financialYear: string) => {
+      // C-1: real server-rendered detailed PDF by project/unit/FY
+      const query = buildQuery({ projectId, unitId, financialYear })
+      return apiClient.fetchPdf(`/api/letters/detailed-pdf${query}`)
+        .then((blob) => downloadPdfBlob(blob, `MaintenanceLetter_${projectId}_${unitId}_${financialYear}.pdf`))
+    },
+    getRecalculationContext: (id: number) =>
+      apiClient.get<LetterRecalculationContext>(`/api/letters/${id}/recalculation-context`),
+    recalculateFromCurrentRate: (id: number) =>
+      apiClient.post<MaintenanceLetter>(`/api/letters/${id}/recalculate`, {}),
   },
 
   shell: {

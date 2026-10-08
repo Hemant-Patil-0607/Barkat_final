@@ -215,9 +215,15 @@ export interface FinancialReportRow extends Record<string, unknown> {
 export interface LetterRecalculationContext {
   canRecalculate: boolean
   blockers: string[]
+  warnings: string[]
+  receivedPaymentTotal: number
+  laterFinancialYears: string[]
   savedRatePerSqft: number
   currentRatePerSqft: number | null
-  warnings: string[]
+  savedDiscountPercentage: number
+  currentDiscountPercentage: number | null
+  savedPenaltyPercentage: number
+  currentPenaltyPercentage: number | null
 }
 
 export interface LetterCalculation {

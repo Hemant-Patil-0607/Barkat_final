@@ -182,4 +182,47 @@ router.get('/addons/all', requirePermission('letters:read'), async (_req, res, n
   } catch (e) { next(e) }
 })
 
+// C-1: Detailed letter PDF by project/unit/financialYear
+router.get('/detailed-pdf', requirePermission('letters:read'), async (req, res, next) => {
+  try {
+    const projectId = Number(req.query.projectId)
+    const unitId = Number(req.query.unitId)
+    const financialYear = String(req.query.financialYear || '')
+
+    if (!projectId || !unitId || !financialYear) {
+      return res.status(400).json({ error: 'projectId, unitId, financialYear required' })
+    }
+    if (req.user!.projectIds && !req.user!.projectIds.includes(projectId)) {
+      return res.status(403).json({ error: 'Access denied', code: 'FORBIDDEN' })
+    }
+
+    const letterId = await letterService.getLetterIdByProjectUnitAndYear(projectId, unitId, financialYear, req.user!.projectIds)
+    if (!letterId) {
+      return res.status(404).json({ error: 'Maintenance letter not found for the specified project, unit, and financial year' })
+    }
+
+    const data = await pdfService.buildLetterPdfData(letterId, req.user!.projectIds)
+    const bytes = await pdfService.renderMaintenanceLetterPdf(data)
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `inline; filename="MaintenanceLetter_${data.unitNumber}_${data.financialYear}.pdf"`)
+    res.send(Buffer.from(bytes))
+  } catch (e) { next(e) }
+})
+
+// C-4: Recalculation context (preview)
+router.get('/:id/recalculation-context', requirePermission('letters:read'), async (req, res, next) => {
+  try {
+    const context = await letterService.getRecalculationContext(Number(req.params.id), req.user!.projectIds)
+    res.json(context)
+  } catch (e) { next(e) }
+})
+
+// C-4: Recalculate from current rate (mutation)
+router.post('/:id/recalculate', requirePermission('letters:write'), async (req, res, next) => {
+  try {
+    const letter = await letterService.recalculateFromCurrentRate(Number(req.params.id), req.user!.projectIds)
+    res.json(letter)
+  } catch (e) { next(e) }
+})
+
 export default router

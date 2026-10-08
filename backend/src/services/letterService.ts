@@ -393,3 +393,287 @@ async function recalcLetterTotals(letterId: number): Promise<void> {
   const final = normalizeMoney(Number(letter.baseAmount) + Number(letter.arrears) + addOnsTotal - Number(letter.discountAmount))
   await prisma.maintenanceLetter.update({ where: { id: letterId }, data: { finalAmount: final as never } })
 }
+
+// ---------------------------------------------------------------------------
+// Recalculation (C-4) — mirrors Electron MaintenanceLetterService
+// ---------------------------------------------------------------------------
+
+export interface LetterRecalculationContext {
+  canRecalculate: boolean
+  blockers: string[]
+  warnings: string[]
+  receivedPaymentTotal: number
+  laterFinancialYears: string[]
+  savedRatePerSqft: number
+  currentRatePerSqft: number | null
+  savedDiscountPercentage: number
+  currentDiscountPercentage: number | null
+  savedPenaltyPercentage: number
+  currentPenaltyPercentage: number | null
+}
+
+async function getLetterForRecalculation(letterId: number, projectIds?: number[] | null) {
+  const letter = await prisma.maintenanceLetter.findUnique({
+    where: { id: letterId },
+    include: { unit: true, project: true },
+  })
+  if (!letter) throw new AppError(404, 'Letter not found', 'NOT_FOUND')
+  if (projectIds && !projectIds.includes(letter.projectId)) throw new AppError(403, 'Access denied', 'FORBIDDEN')
+  return letter
+}
+
+export async function getRecalculationContext(letterId: number, projectIds?: number[] | null): Promise<LetterRecalculationContext> {
+  const letter = await getLetterForRecalculation(letterId, projectIds)
+
+  const blockers: string[] = []
+  const warnings: string[] = []
+
+  // Check received payments
+  const receivedPaymentResult = await prisma.payment.aggregate({
+    where: { letterId, paymentStatus: 'Received' },
+    _sum: { paymentAmount: true },
+  })
+  const receivedPaymentTotal = normalizeMoney(Number(receivedPaymentResult._sum.paymentAmount ?? 0))
+
+  if (receivedPaymentTotal > 0) {
+    blockers.push(
+      `This letter already has received payments of Rs. ${Math.round(receivedPaymentTotal).toLocaleString('en-IN')}. Recalculation is blocked to protect billing history.`
+    )
+  }
+
+  // Check later financial years
+  const laterLetters = await prisma.maintenanceLetter.findMany({
+    where: { unitId: letter.unitId, financialYear: { gt: letter.financialYear } },
+    orderBy: { financialYear: 'asc' },
+    select: { financialYear: true },
+  })
+  const laterFinancialYears = laterLetters.map((l) => l.financialYear)
+  if (laterFinancialYears.length > 0) {
+    blockers.push(
+      `Later financial year letters already exist for this unit (${laterFinancialYears.join(', ')}). Recalculate them in sequence or delete the later letters first.`
+    )
+  }
+
+  // Unit charge context
+  const unit = await prisma.unit.findUnique({ where: { id: letter.unitId }, select: { areaSqft: true, unitType: true, sectorCode: true } })
+  if (!unit) throw new AppError(404, `Unit not found: ${letter.unitId}`, 'NOT_FOUND')
+
+  const areaSqft = Number(unit.areaSqft || 0)
+  const baseAmountVal = Number(letter.baseAmount || 0)
+  const discountAmountVal = Number(letter.discountAmount || 0)
+
+  const savedRatePerSqft =
+    Number(letter.snapshotRatePerSqft || 0) > 0
+      ? Number(letter.snapshotRatePerSqft)
+      : areaSqft > 0
+        ? normalizeMoney(baseAmountVal / areaSqft)
+        : 0
+
+  const savedDiscountPercentage =
+    Number(letter.snapshotDiscountPercentage || 0) > 0
+      ? Number(letter.snapshotDiscountPercentage)
+      : baseAmountVal > 0 && discountAmountVal > 0
+        ? normalizeMoney((discountAmountVal / baseAmountVal) * 100)
+        : 0
+  const savedPenaltyPercentage = Number(letter.snapshotPenaltyPercentage || 0)
+
+  let currentRatePerSqft: number | null = null
+  let currentDiscountPercentage: number | null = null
+  let currentPenaltyPercentage: number | null = null
+
+  try {
+    const chargesConfig = await prisma.projectChargesConfig.findUnique({ where: { projectId: letter.projectId } })
+    const rate = await getRateConfig(letter.projectId, letter.financialYear, unit.unitType)
+    if (!rate) throw new Error('Rate not found for current configuration')
+
+    const baseAmount = normalizeMoney(areaSqft * Number(rate.ratePerSqft))
+    const discountSnapshot = await getDiscountSnapshot(rate.id, baseAmount, letter.dueDate?.toISOString().slice(0, 10))
+
+    currentRatePerSqft = Number(rate.ratePerSqft)
+    currentDiscountPercentage = discountSnapshot.percentage
+    currentPenaltyPercentage = rate.penaltyPercentage != null ? Number(rate.penaltyPercentage) : Number(chargesConfig?.penaltyPercentage ?? 0)
+  } catch (error) {
+    blockers.push(error instanceof Error ? error.message : String(error))
+  }
+
+  if (currentRatePerSqft !== null && Math.abs(savedRatePerSqft - currentRatePerSqft) > 0.01) {
+    warnings.push(
+      `This letter was generated using saved rate Rs. ${formatPercentageLabel(savedRatePerSqft)} per sqft. Current configured rate is Rs. ${formatPercentageLabel(currentRatePerSqft)} per sqft.`
+    )
+  }
+
+  if (
+    currentDiscountPercentage !== null &&
+    Math.abs(savedDiscountPercentage - currentDiscountPercentage) > 0.01
+  ) {
+    warnings.push(
+      `Saved discount is ${formatPercentageLabel(savedDiscountPercentage)}%, while current slab configuration would apply ${formatPercentageLabel(currentDiscountPercentage)}%.`
+    )
+  }
+
+  if (
+    currentPenaltyPercentage !== null &&
+    Math.abs(savedPenaltyPercentage - currentPenaltyPercentage) > 0.01
+  ) {
+    warnings.push(
+      `Saved late charge setting is ${formatPercentageLabel(savedPenaltyPercentage)}%, while current configuration is ${formatPercentageLabel(currentPenaltyPercentage)}%.`
+    )
+  }
+
+  return {
+    canRecalculate: blockers.length === 0,
+    blockers,
+    warnings,
+    receivedPaymentTotal,
+    laterFinancialYears,
+    savedRatePerSqft,
+    currentRatePerSqft,
+    savedDiscountPercentage,
+    currentDiscountPercentage,
+    savedPenaltyPercentage,
+    currentPenaltyPercentage,
+  }
+}
+
+async function getManualAddOnsForLetter(letterId: number) {
+  const addOns = await prisma.addOn.findMany({ where: { letterId } })
+  return addOns
+    .map((addon) => ({
+      addonName: addon.addonName,
+      addonAmount: normalizeMoney(Number(addon.addonAmount)),
+      remarks: addon.remarks ?? undefined,
+    }))
+    .filter((addon) => addon.addonAmount > 0 && !isManagedGstAddOn(addon.addonName))
+}
+
+async function calculateLetterSnapshot(params: {
+  projectId: number
+  unitId: number
+  financialYear: string
+  dueDate?: Date | null
+  manualAddOns?: Array<{ addonName: string; addonAmount: number; remarks?: string | null }>
+}) {
+  const unit = await prisma.unit.findUnique({ where: { id: params.unitId }, select: { areaSqft: true, unitType: true, sectorCode: true } })
+  if (!unit) throw new AppError(404, `Unit not found: ${params.unitId}`, 'NOT_FOUND')
+
+  if (!String(unit.sectorCode || '').trim()) {
+    throw new AppError(422, `Unit ${params.unitId} is missing a sector code. Assign sector codes before generating maintenance letters.`, 'VALIDATION_ERROR')
+  }
+
+  const chargesConfig = await prisma.projectChargesConfig.findUnique({ where: { projectId: params.projectId } })
+  const rate = await getRateConfig(params.projectId, params.financialYear, unit.unitType)
+  if (!rate) throw new AppError(404, `No maintenance rate found for project ${params.projectId}, year ${params.financialYear}, unit type ${unit.unitType}`, 'NOT_FOUND')
+
+  const baseAmount = normalizeMoney(Number(unit.areaSqft) * Number(rate.ratePerSqft))
+  const gstAmount = Number(rate.gstPercent) > 0 ? normalizeMoney((baseAmount * Number(rate.gstPercent)) / 100) : 0
+
+  const normalizedManualAddOns =
+    params.manualAddOns
+      ?.map((addon) => ({
+        addonName: String(addon.addonName || '').trim(),
+        addonAmount: normalizeMoney(addon.addonAmount),
+        remarks: addon.remarks,
+      }))
+      .filter((addon) => addon.addonName && addon.addonAmount > 0 && !isManagedGstAddOn(addon.addonName)) || []
+
+  const manualAddOnsTotal = normalizedManualAddOns.reduce((sum, addon) => sum + addon.addonAmount, 0)
+
+  const arrearsBreakdown = await getArrearsBreakdownEntries({
+    projectId: params.projectId,
+    unitId: params.unitId,
+    targetFinancialYear: params.financialYear,
+    unitType: unit.unitType,
+    fallbackPenalty: Number(chargesConfig?.penaltyPercentage ?? 0),
+  })
+  const totalArrears = normalizeMoney(arrearsBreakdown.reduce((sum, entry) => sum + entry.total_with_penalty, 0))
+
+  const discountSnapshot = await getDiscountSnapshot(rate.id, baseAmount, params.dueDate?.toISOString().slice(0, 10))
+  const finalAmount = normalizeMoney(baseAmount + gstAmount + manualAddOnsTotal + totalArrears - discountSnapshot.amount)
+
+  const bankSnapshot = await resolveBankSnapshot(params.projectId, unit.sectorCode, {
+    accountName: (await prisma.project.findUnique({ where: { id: params.projectId }, select: { accountName: true } }))?.accountName ?? null,
+    bankName: (await prisma.project.findUnique({ where: { id: params.projectId }, select: { bankName: true } }))?.bankName ?? null,
+    accountNo: (await prisma.project.findUnique({ where: { id: params.projectId }, select: { accountNo: true } }))?.accountNo ?? null,
+    ifscCode: (await prisma.project.findUnique({ where: { id: params.projectId }, select: { ifscCode: true } }))?.ifscCode ?? null,
+    branch: (await prisma.project.findUnique({ where: { id: params.projectId }, select: { branch: true } }))?.branch ?? null,
+    branchAddress: (await prisma.project.findUnique({ where: { id: params.projectId }, select: { branchAddress: true } }))?.branchAddress ?? null,
+    qrCodePath: (await prisma.project.findUnique({ where: { id: params.projectId }, select: { qrCodePath: true } }))?.qrCodePath ?? null,
+  })
+
+  return {
+    unit: { areaSqft: Number(unit.areaSqft), unitType: unit.unitType, sectorCode: unit.sectorCode },
+    rateConfig: {
+      ratePerSqft: Number(rate.ratePerSqft),
+      gstPercent: Number(rate.gstPercent || 0),
+      penaltyPercentage: rate.penaltyPercentage != null ? Number(rate.penaltyPercentage) : (chargesConfig?.penaltyPercentage ?? 0),
+    },
+    normalizedManualAddOns,
+    baseAmount,
+    gstAmount,
+    totalArrears,
+    discountAmount: discountSnapshot.amount,
+    snapshotDiscountPercentage: discountSnapshot.percentage,
+    finalAmount,
+    bankSnapshot,
+  }
+}
+
+export async function recalculateFromCurrentRate(letterId: number, projectIds?: number[] | null) {
+  return prisma.$transaction(async (tx) => {
+    const letter = await tx.maintenanceLetter.findUnique({ where: { id: letterId } })
+    if (!letter) throw new AppError(404, 'Maintenance letter not found', 'NOT_FOUND')
+    if (projectIds && !projectIds.includes(letter.projectId)) throw new AppError(403, 'Access denied', 'FORBIDDEN')
+
+    const context = await getRecalculationContext(letterId, projectIds)
+    if (!context.canRecalculate) {
+      throw new AppError(400, context.blockers.join(' '), 'VALIDATION_ERROR')
+    }
+
+    const manualAddOns = await getManualAddOnsForLetter(letterId)
+    const snapshot = await calculateLetterSnapshot({
+      projectId: letter.projectId,
+      unitId: letter.unitId,
+      financialYear: letter.financialYear,
+      dueDate: letter.dueDate,
+      manualAddOns,
+    })
+
+    await tx.maintenanceLetter.update({
+      where: { id: letterId },
+      data: {
+        baseAmount: snapshot.baseAmount as never,
+        arrears: snapshot.totalArrears as never,
+        snapshotRatePerSqft: snapshot.rateConfig.ratePerSqft as never,
+        snapshotGstPercent: snapshot.rateConfig.gstPercent as never,
+        snapshotPenaltyPercentage: snapshot.rateConfig.penaltyPercentage as never,
+        snapshotDiscountPercentage: snapshot.snapshotDiscountPercentage as never,
+        discountAmount: snapshot.discountAmount as never,
+        finalAmount: snapshot.finalAmount as never,
+        status: 'Modified',
+      },
+    })
+
+    await syncManagedGstAddOn(letterId, snapshot.rateConfig.gstPercent, snapshot.gstAmount)
+    await recalcLetterTotals(letterId)
+
+    const updatedLetter = await tx.maintenanceLetter.findUnique({
+      where: { id: letterId },
+      include: { unit: true, project: true, addOns: true },
+    })
+    if (!updatedLetter) throw new AppError(404, 'Could not load recalculated letter', 'NOT_FOUND')
+
+    return updatedLetter
+  })
+}
+
+// Helper for detailed PDF (C-1): find letter by project/unit/FY
+export async function getLetterIdByProjectUnitAndYear(projectId: number, unitId: number, financialYear: string, projectIds?: number[] | null): Promise<number | undefined> {
+  if (projectIds && !projectIds.includes(projectId)) throw new AppError(403, 'Access denied', 'FORBIDDEN')
+  const letter = await prisma.maintenanceLetter.findUnique({
+    where: { unitId_financialYear: { unitId, financialYear } },
+    select: { id: true, projectId: true },
+  })
+  if (!letter) return undefined
+  if (letter.projectId !== projectId) return undefined
+  return letter.id
+}
