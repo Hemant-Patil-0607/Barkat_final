@@ -25,24 +25,29 @@ import {
   WalletOutlined,
   EditOutlined,
   DeleteOutlined,
-  PlusOutlined
+  PlusOutlined,
+  UploadOutlined
 } from '@ant-design/icons'
 import { Unit, Project } from '@/types'
 import { UNIT_TYPES, UNIT_TYPE_COLORS } from '@/constants/unitTypes'
 import { appMessage as message } from '@/utils/appMessage'
 import ActionMenuButton from '@/components/shared/ActionMenuButton'
 import { useWorkingProject } from '@/contexts/WorkingProjectContext'
+import { useAuth } from '@/contexts/AuthContext'
 import FilterPanel, {
   createRangeFilter,
   createSearchFilter,
   createSelectFilter
 } from '@/components/shared/FilterPanel'
+import ImportWorkflowModal from './ImportWorkflowModal'
+import { canInitiateImport, type ImportMode } from './importWorkflow'
 
 const { Title, Text } = Typography
 const { Option } = Select
 
 const UnitsPageContent: React.FC = () => {
   const { workingProjectId } = useWorkingProject()
+  const { user } = useAuth()
   const router = useRouter()
   const searchParams = useSearchParams()
   const [units, setUnits] = useState<Unit[]>([])
@@ -58,6 +63,7 @@ const UnitsPageContent: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [editingUnit, setEditingUnit] = useState<Unit | null>(null)
   const [pageSize, setPageSize] = useState(10)
+  const [importMode, setImportMode] = useState<ImportMode | null>(null)
 
   const [form] = Form.useForm()
 
@@ -72,6 +78,25 @@ const UnitsPageContent: React.FC = () => {
       areaRange[1] !== null
     )
   }, [workingProjectId, selectedUnitType, statusFilter, areaRange])
+
+  // UI-003: client-side availability only — the backend re-validates every request.
+  const canImportUnits = useMemo(
+    () =>
+      canInitiateImport(
+        user ? { permissions: user.permissions ?? [], roles: user.roles ?? [] } : null,
+        'units'
+      ),
+    [user]
+  )
+  const canImportLedger = useMemo(
+    () =>
+      canInitiateImport(
+        user ? { permissions: user.permissions ?? [], roles: user.roles ?? [] } : null,
+        'ledger'
+      ),
+    [user]
+  )
+  const canImport = canImportUnits || canImportLedger
 
   const unitFilterFields = useMemo(
     () => [
@@ -463,6 +488,16 @@ const UnitsPageContent: React.FC = () => {
             </Text>
           </div>
           <Space wrap className="responsive-action-bar" align="center">
+            {canImport && (
+              <>
+                <Button icon={<UploadOutlined />} onClick={() => setImportMode('units')}>
+                  Import Units
+                </Button>
+                <Button icon={<UploadOutlined />} onClick={() => setImportMode('ledger')}>
+                  Import Ledger
+                </Button>
+              </>
+            )}
             <Button type="primary" icon={<PlusOutlined />} onClick={() => handleAdd()}>
               Add Unit
             </Button>
@@ -529,6 +564,17 @@ const UnitsPageContent: React.FC = () => {
           />
         </div>
       </Card>
+
+      <ImportWorkflowModal
+        open={importMode !== null}
+        mode={importMode ?? 'units'}
+        projects={projects}
+        defaultProjectId={workingProjectId}
+        onClose={() => setImportMode(null)}
+        onImported={() => {
+          void fetchData()
+        }}
+      />
 
       <Modal
         title={editingUnit ? 'Edit unit' : 'Add unit'}
