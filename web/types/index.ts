@@ -96,11 +96,9 @@ export interface LetterAddOn {
 }
 
 export interface BatchLetterResult {
-  success: boolean
-  created_count: number
-  skipped_count: number
-  created_letter_ids: number[]
-  skipped_unit_ids: number[]
+  created: number
+  skipped: number
+  ids: number[]
 }
 
 export interface MaintenanceRate {

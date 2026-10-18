@@ -361,36 +361,10 @@ const BillingPageContent: React.FC = () => {
           return
         }
 
-        const validationEntries = await Promise.all(
-          Array.from(new Set(configuredLetterheads.map((item) => item.assetPath))).map(
-            async (assetPath) => ({
-              assetPath,
-              validation: await apiBridge.files.validateAssetFile(assetPath)
-            })
-          )
-        )
-
-        const invalidPaths = new Set(
-          validationEntries
-            .filter(({ validation }) => !validation.exists || !validation.isValidImage)
-            .map(({ assetPath }) => assetPath)
-        )
-
-        if (invalidPaths.size === 0) {
-          return
-        }
-
-        const missingLetterheads = configuredLetterheads.filter((item) => invalidPaths.has(item.assetPath))
-        const missingCount = missingLetterheads.length
-        const usesSectorLetterhead = missingLetterheads.some((item) => item.source === 'sector')
-
-        notification.warning({
-          title: missingCount === 1 ? 'Letterhead file missing' : 'Letterhead files missing',
-          description:
-            missingCount === 1
-              ? `${usesSectorLetterhead ? 'The saved sector letterhead image is missing.' : 'The saved project letterhead image is missing.'} Default header text will be used until you re-upload and save it.`
-              : `${missingCount} selected letters are missing their saved letterhead image. Default header text will be used for those PDFs until the letterhead is re-uploaded and saved.`
-        })
+        // Cloud note: letterhead availability is resolved server-side when the
+        // PDF is rendered (tryDrawLetterheadImage falls back to the text header).
+        // The desktop validateAssetFile check has no cloud equivalent and its
+        // stub always reported "invalid", so it is intentionally a no-op here.
       } catch (error) {
         console.warn('Could not validate saved letterhead files before PDF generation:', error)
       }
@@ -939,7 +913,7 @@ const BillingPageContent: React.FC = () => {
             }))
           })
 
-          if (batchResult.created_count === 0 && batchResult.skipped_count > 0) {
+          if (batchResult.created === 0 && batchResult.skipped > 0) {
             message.warning(`A maintenance letter already exists for FY ${batchFinancialYear} for this unit`)
           } else {
             message.success(`Next FY letter generated for ${currentLetter.unit_number || 'the selected unit'}`)
@@ -976,9 +950,9 @@ const BillingPageContent: React.FC = () => {
             }))
           })
           const completionMessage =
-            batchResult.skipped_count > 0
-              ? `${batchResult.created_count} letters generated; ${batchResult.skipped_count} existing records skipped`
-              : `${batchResult.created_count} maintenance letters generated`
+            batchResult.skipped > 0
+              ? `${batchResult.created} letters generated; ${batchResult.skipped} existing records skipped`
+              : `${batchResult.created} maintenance letters generated`
           showCompletionWithNextStep('billing', completionMessage, router.push)
         }
 
@@ -1513,13 +1487,13 @@ const BillingPageContent: React.FC = () => {
     [filteredLetters]
   )
 
-  const handleDownloadLettersZip = useCallback(async (): Promise<void> => {
-    // C-3 / UI-004: stream the current filtered letters as one server-generated
-    // ZIP. Electron zipped its local output folder; the cloud equivalent exports
-    // exactly the visible (project-isolated) selection.
-    const ids = filteredLetterIds
+  const handleDownloadLettersZip = useCallback(async (idsOverride?: number[]): Promise<void> => {
+    // C-3 / UI-004 + UI-008: stream the selected/filtered letters as one
+    // server-generated ZIP. Electron generated individual PDFs into a folder;
+    // the cloud equivalent exports exactly the chosen (project-isolated) set.
+    const ids = idsOverride && idsOverride.length > 0 ? idsOverride : filteredLetterIds
     if (ids.length === 0) {
-      message.warning('No maintenance letters match the current filters')
+      message.warning('No maintenance letters selected')
       return
     }
     try {
@@ -2025,12 +1999,11 @@ const BillingPageContent: React.FC = () => {
         <Space wrap>
           <Button
             type="primary"
-            icon={<FilePdfOutlined />}
-            onClick={() => void handleBatchPdf()}
-            loading={generatingPdf}
+            icon={<DownloadOutlined />}
+            onClick={() => void handleDownloadLettersZip(selectedRowKeys.map(Number).filter(Number.isFinite))}
             disabled={selectedRowKeys.length === 0}
           >
-            Generate PDFs ({selectedRowKeys.length})
+            Download PDFs ({selectedRowKeys.length})
           </Button>
           <Button
             danger

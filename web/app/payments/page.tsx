@@ -1227,11 +1227,10 @@ const PaymentsPage: React.FC = () => {
     [filteredPayments]
   )
 
-  const handleDownloadReceiptsZip = useCallback(async (): Promise<void> => {
-    // C-3 / UI-004: stream the current filtered receipts as one server-generated
-    // ZIP. Electron zipped its local output folder; the cloud equivalent exports
-    // exactly the visible (project-isolated) selection.
-    const ids = filteredPaymentIds
+  const handleDownloadReceiptsZip = useCallback(async (idsOverride?: number[]): Promise<void> => {
+    // C-3 / UI-004 + UI-008: stream the selected/filtered receipts as one
+    // server-generated ZIP.
+    const ids = idsOverride && idsOverride.length > 0 ? idsOverride : filteredPaymentIds
     if (ids.length === 0) {
       message.warning('No payments match the current filters')
       return
@@ -1363,12 +1362,11 @@ const PaymentsPage: React.FC = () => {
               ]}
             />
             <Button
-              icon={<PrinterOutlined />}
-              onClick={handleGenerateFilteredReceipts}
+              icon={<DownloadOutlined />}
+              onClick={() => void handleDownloadReceiptsZip(filteredPaymentIds)}
               disabled={filteredPaymentIds.length === 0}
-              loading={generatingReceipts}
             >
-              Bulk Receipts ({filteredPaymentIds.length})
+              Download Receipts ({filteredPaymentIds.length})
             </Button>
             <Button
               icon={<TableOutlined />}

@@ -127,11 +127,9 @@ interface LetterAddOn {
 }
 
 interface BatchLetterResult {
-  success: boolean
-  created_count: number
-  skipped_count: number
-  created_letter_ids: number[]
-  skipped_unit_ids: number[]
+  created: number
+  skipped: number
+  ids: number[]
 }
 
 interface MaintenanceRate {
@@ -350,10 +348,10 @@ const cloud = {
     }) => apiClient.post<LetterAddOn>('/api/letters/addons', params),
     deleteAddOn: (id: number) =>
       apiClient.del<{ success: boolean }>(`/api/letters/addons/${id}`),
-    getRecalculationContext: (_id: number) =>
-      Promise.reject(new Error('Recalculation context not available in cloud mode')),
-    recalculateFromCurrentRate: (_id: number) =>
-      Promise.reject(new Error('Recalculation not available in cloud mode')),
+    getRecalculationContext: (id: number) =>
+      apiClient.get<LetterRecalculationContext>(`/api/letters/${id}/recalculation-context`),
+    recalculateFromCurrentRate: (id: number) =>
+      apiClient.post<MaintenanceLetter>(`/api/letters/${id}/recalculate`, {}),
   },
 
   rates: {
