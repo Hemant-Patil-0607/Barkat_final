@@ -475,6 +475,11 @@ const cloud = {
       const result = await apiClient.post<{ id: string; key: string; sizeBytes: number }>('/api/backups/')
       return { success: true, backupPath: result.key }
     },
+    // C-5 / UI-005: verify a stored backup against its stored checksum via the
+    // existing CHG3-011 endpoint. Read-only; fails closed on R2/DB errors.
+    verifyBackup: async (id: string) => {
+      return apiClient.post<{ verified: boolean; id: string }>(`/api/backups/${id}/verify`, {})
+    },
     startAutoBackup: (_intervalDays?: number) =>
       Promise.resolve({ enabled: false, intervalDays: 7 }),
     stopAutoBackup: () =>

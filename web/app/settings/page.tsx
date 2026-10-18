@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react'
 import { apiBridge } from '@/services/apiBridge'
 import { apiClient, isCloudMode } from '@/services/apiClient'
 import { Card, Button, Typography, Space, Divider, Alert, Modal, List, Tag, Form, Input } from 'antd'
-import { DownloadOutlined, UploadOutlined, ToolOutlined, DatabaseOutlined, LockOutlined } from '@ant-design/icons'
+import { DownloadOutlined, UploadOutlined, ToolOutlined, DatabaseOutlined, LockOutlined, CheckCircleOutlined } from '@ant-design/icons'
 import { appMessage as message } from '@/utils/appMessage'
 import { BackupExportResult, BackupRestoreResult } from '@/types'
 
@@ -52,6 +52,8 @@ const Settings: React.FC = () => {
   const [backupConfig, setBackupConfig] = useState<BackupConfigState | null>(null)
   const [backups, setBackups] = useState<BackupListItem[]>([])
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
+  const [verifyingBackupId, setVerifyingBackupId] = useState<string | null>(null)
+  const [verifyResult, setVerifyResult] = useState<{ verified: boolean; id: string } | null>(null)
   const [changingPassword, setChangingPassword] = useState(false)
   const [passwordForm] = Form.useForm()
   const latestBackup = backups[0]
@@ -154,6 +156,31 @@ const Settings: React.FC = () => {
       message.error({ content: 'Could not import the backup: ' + error.message, key: 'backup_import' })
     } finally {
       setImporting(false)
+    }
+  }
+
+  const handleVerifyBackup = async (backupId: string): Promise<void> => {
+    // C-5 / UI-005: reuse the existing CHG3-011 verify endpoint. The backend
+    // re-downloads the stored object and compares SHA-256; failures surface
+    // as thrown errors (never a fake success).
+    setVerifyingBackupId(backupId)
+    setVerifyResult(null)
+    try {
+      message.loading({ content: 'Verifying backup integrity...', key: 'backup_verify', duration: 0 })
+      const result = await apiBridge.backup.verifyBackup(backupId)
+      setVerifyResult(result)
+      if (result.verified) {
+        message.success({ content: 'Backup verified: integrity check passed', key: 'backup_verify' })
+      } else {
+        message.warning({ content: 'Backup verification did not report success', key: 'backup_verify' })
+      }
+      void loadDiagnostics()
+    } catch (err: unknown) {
+      const error = err as Error
+      message.error({ content: 'Backup verification failed: ' + (error.message || 'Unknown error'), key: 'backup_verify' })
+      setVerifyResult(null)
+    } finally {
+      setVerifyingBackupId(null)
     }
   }
 
@@ -387,16 +414,31 @@ const Settings: React.FC = () => {
                   size="small"
                   style={{ marginTop: 8 }}
                   dataSource={backups.slice(0, 3)}
-                  renderItem={(item) => (
-                    <List.Item>
-                      <Space style={{ width: '100%', justifyContent: 'space-between' }}>
-                        <span>{new Date(item.timestamp).toLocaleString()}</span>
-                        <Tag color={item.isVerifiedSnapshot ? 'green' : 'gold'}>
-                          {item.isVerifiedSnapshot ? 'Verified Backup' : 'Legacy Backup'}
-                        </Tag>
-                      </Space>
-                    </List.Item>
-                  )}
+                  renderItem={(item) => {
+                    const backupId = String((item as unknown as { id?: string | number }).id ?? item.path)
+                    const isVerifying = verifyingBackupId === backupId
+                    return (
+                      <List.Item>
+                        <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+                          <span>{new Date(item.timestamp).toLocaleString()}</span>
+                          <Space>
+                            <Tag color={item.isVerifiedSnapshot ? 'green' : 'gold'}>
+                              {item.isVerifiedSnapshot ? 'Verified Backup' : 'Legacy Backup'}
+                            </Tag>
+                            <Button
+                              size="small"
+                              icon={<CheckCircleOutlined />}
+                              loading={isVerifying}
+                              disabled={verifyingBackupId !== null && verifyingBackupId !== backupId}
+                              onClick={() => void handleVerifyBackup(backupId)}
+                            >
+                              Verify
+                            </Button>
+                          </Space>
+                        </Space>
+                      </List.Item>
+                    )
+                  }}
                 />
               </div>
             )}
