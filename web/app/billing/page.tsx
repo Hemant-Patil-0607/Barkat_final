@@ -1063,29 +1063,6 @@ const BillingPageContent: React.FC = () => {
     }
   }, [])
 
-  const handleDownloadLettersZip = useCallback(async (): Promise<void> => {
-    try {
-      const timestamp = dayjs().format('YYYYMMDD_HHmmss')
-      const destinationPath = await apiBridge.dialog.saveFile({
-        title: 'Save Letters ZIP',
-        defaultPath: `maintenance_letters_${timestamp}.zip`,
-        filters: [{ name: 'ZIP Archive', extensions: ['zip'] }]
-      })
-
-      if (!destinationPath) return
-
-      message.loading({ content: 'Creating ZIP...', key: 'letters_zip' })
-      const result = await apiBridge.shell.exportOutputZip('maintenance-letters', destinationPath)
-      message.success({
-        content: `Letters ZIP saved with ${result.fileCount} PDF${result.fileCount !== 1 ? 's' : ''}`,
-        key: 'letters_zip'
-      })
-    } catch (error) {
-      console.error('Failed to export letters ZIP:', error)
-      message.error({ content: 'Could not create the letters ZIP', key: 'letters_zip' })
-    }
-  }, [])
-
   const handleEditLetter = async (record: MaintenanceLetter): Promise<void> => {
     if (!record.id) return
     try {
@@ -1535,6 +1512,31 @@ const BillingPageContent: React.FC = () => {
         .filter((id): id is number => Number.isFinite(id)),
     [filteredLetters]
   )
+
+  const handleDownloadLettersZip = useCallback(async (): Promise<void> => {
+    // C-3 / UI-004: stream the current filtered letters as one server-generated
+    // ZIP. Electron zipped its local output folder; the cloud equivalent exports
+    // exactly the visible (project-isolated) selection.
+    const ids = filteredLetterIds
+    if (ids.length === 0) {
+      message.warning('No maintenance letters match the current filters')
+      return
+    }
+    try {
+      message.loading({ content: `Preparing ${ids.length} letter PDFs...`, key: 'letters_zip' })
+      await apiBridge.letters.exportZip(ids)
+      message.success({
+        content: `Letters ZIP saved with ${ids.length} PDF${ids.length !== 1 ? 's' : ''}`,
+        key: 'letters_zip'
+      })
+    } catch (error) {
+      console.error('Failed to export letters ZIP:', error)
+      message.error({
+        content: error instanceof Error ? error.message : 'Could not create the letters ZIP',
+        key: 'letters_zip'
+      })
+    }
+  }, [filteredLetterIds])
 
   const uniqueYears = useMemo(() => {
     const yearSet = new Set(letters.map((l) => l.financial_year).filter(Boolean))

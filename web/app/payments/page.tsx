@@ -926,29 +926,6 @@ const PaymentsPage: React.FC = () => {
     }
   }, [])
 
-  const handleDownloadReceiptsZip = useCallback(async (): Promise<void> => {
-    try {
-      const timestamp = dayjs().format('YYYYMMDD_HHmmss')
-      const destinationPath = await apiBridge.dialog.saveFile({
-        title: 'Save Receipts ZIP',
-        defaultPath: `receipts_${timestamp}.zip`,
-        filters: [{ name: 'ZIP Archive', extensions: ['zip'] }]
-      })
-
-      if (!destinationPath) return
-
-      message.loading({ content: 'Creating ZIP...', key: 'receipts_zip' })
-      const result = await apiBridge.shell.exportOutputZip('receipts', destinationPath)
-      message.success({
-        content: `Receipts ZIP saved with ${result.fileCount} PDF${result.fileCount !== 1 ? 's' : ''}`,
-        key: 'receipts_zip'
-      })
-    } catch (error) {
-      console.error('Failed to export receipts ZIP:', error)
-      message.error({ content: 'Could not create the receipts ZIP', key: 'receipts_zip' })
-    }
-  }, [])
-
   const runBatchReceiptGeneration = useCallback(
     async (paymentIds: number[]): Promise<{ generated: number; failed: number; files: string[] }> => {
       setGeneratingReceipts(true)
@@ -1249,6 +1226,31 @@ const PaymentsPage: React.FC = () => {
         .filter((id): id is number => Number.isFinite(id)),
     [filteredPayments]
   )
+
+  const handleDownloadReceiptsZip = useCallback(async (): Promise<void> => {
+    // C-3 / UI-004: stream the current filtered receipts as one server-generated
+    // ZIP. Electron zipped its local output folder; the cloud equivalent exports
+    // exactly the visible (project-isolated) selection.
+    const ids = filteredPaymentIds
+    if (ids.length === 0) {
+      message.warning('No payments match the current filters')
+      return
+    }
+    try {
+      message.loading({ content: `Preparing ${ids.length} receipt PDFs...`, key: 'receipts_zip' })
+      await apiBridge.payments.exportReceiptsZip(ids)
+      message.success({
+        content: `Receipts ZIP saved with ${ids.length} PDF${ids.length !== 1 ? 's' : ''}`,
+        key: 'receipts_zip'
+      })
+    } catch (error) {
+      console.error('Failed to export receipts ZIP:', error)
+      message.error({
+        content: error instanceof Error ? error.message : 'Could not create the receipts ZIP',
+        key: 'receipts_zip'
+      })
+    }
+  }, [filteredPaymentIds])
 
   const handleGenerateFilteredReceipts = (): void => {
     if (filteredPaymentIds.length === 0) {

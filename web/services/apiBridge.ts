@@ -334,6 +334,13 @@ const cloud = {
     getAddOns: (id: number) => apiClient.get<LetterAddOn[]>(`/api/letters/${id}/addons`),
     getAllAddOns: () =>
       apiClient.get<LetterAddOn[]>('/api/letters/addons/all'),
+    // C-3 / UI-004: server streams a ZIP of freshly rendered PDFs for the
+    // given letter ids (project isolation enforced server-side).
+    exportZip: async (ids: number[]) => {
+      const blob = await apiClient.fetchPdf(`/api/letters/export-zip?ids=${ids.join(',')}`)
+      const stamp = new Date().toISOString().slice(0, 10)
+      return downloadFileBlob(blob, `maintenance_letters_${stamp}.zip`, 'application/zip')
+    },
     addAddOn: (params: {
       unit_id: number
       financial_year: string
@@ -380,6 +387,13 @@ const cloud = {
       // CHG3-007: real server-rendered PDF bytes → browser download, blob URL returned
       const blob = await apiClient.fetchPdf(`/api/payments/${id}/receipt-pdf`)
       return downloadPdfBlob(blob, `Receipt_${id}.pdf`)
+    },
+    // C-3 / UI-004: server streams a ZIP of freshly rendered receipt PDFs for
+    // the given payment ids (project isolation enforced server-side).
+    exportReceiptsZip: async (ids: number[]) => {
+      const blob = await apiClient.fetchPdf(`/api/payments/export-receipts-zip?ids=${ids.join(',')}`)
+      const stamp = new Date().toISOString().slice(0, 10)
+      return downloadFileBlob(blob, `receipts_${stamp}.zip`, 'application/zip')
     },
   },
 
