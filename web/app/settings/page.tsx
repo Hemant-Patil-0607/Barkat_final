@@ -138,7 +138,7 @@ const Settings: React.FC = () => {
             const result = await apiBridge.backup.commitRestore(picked) as BackupRestoreResult
             if (result.success) {
               await loadDiagnostics()
-              message.success({ content: 'Backup restored. Refreshing the workspace...', key: 'backup_import' })
+              message.success({ content: 'Backup restored. Refreshing...', key: 'backup_import' })
               window.setTimeout(() => {
                 window.location.reload()
               }, 400)
@@ -253,8 +253,8 @@ const Settings: React.FC = () => {
             </Text>
           </div>
           <Space className="responsive-action-bar">
-            <Tag color="green" icon={<DatabaseOutlined />}>Local SQLite</Tag>
-            <Tag color="blue">Desktop App</Tag>
+            <Tag color="green" icon={<DatabaseOutlined />}>Cloud Database</Tag>
+            <Tag color="blue">Web App</Tag>
           </Space>
         </div>
       </div>
@@ -262,10 +262,10 @@ const Settings: React.FC = () => {
         <div className="page-info-grid">
           <Card title="Export Backup" className="page-action-card">
             <Paragraph>
-              Export a full workspace backup.
+              Export a cloud backup.
             </Paragraph>
             <Text type="secondary" className="page-helper-text">
-              Creates one <strong>.barkatbackup</strong> file with your database and saved files.
+              Creates a cloud backup of your database tables.
             </Text>
             <Button icon={<DownloadOutlined />} onClick={handleExport} loading={exporting}>
               Export Backup File
@@ -274,10 +274,10 @@ const Settings: React.FC = () => {
 
           <Card title="Restore Backup" className="page-action-card">
             <Paragraph>
-              Restore a previously exported workspace backup.
+              Restore a previously exported cloud backup.
             </Paragraph>
           <Text type="secondary" className="page-helper-text">
-            Restores the database and saved files. Older SQLite-only backups still work.
+            Restores the database from a backup artifact.
           </Text>
           <Button icon={<UploadOutlined />} onClick={handleImport} loading={importing}>
             Restore from Backup
@@ -357,20 +357,20 @@ const Settings: React.FC = () => {
           <Space orientation="vertical" size="large" style={{ width: '100%' }}>
             <div>
               <div className="page-section-heading">
-                <Title level={5}>Workspace Status</Title>
+                <Title level={5}>System Status</Title>
                 <Text className="page-section-subtitle">
-                  App, environment, and backup status for this workspace.
+                  App, environment, and backup status.
                 </Text>
               </div>
               <Space orientation="vertical" size="small">
                 <Text>Version: {appInfo?.version || 'Loading...'}</Text>
-                <Text>Database Type: SQLite 3 (better-sqlite3)</Text>
+                <Text>Database Type: PostgreSQL (cloud)</Text>
                 <Text>
                   Environment:{' '}
                   {appInfo
                     ? appInfo.isPackaged
-                      ? `Production Desktop App (${appInfo.platform})`
-                      : `Development Desktop App (${appInfo.platform})`
+                      ? `Production Web App (${appInfo.platform})`
+                      : `Development Web App (${appInfo.platform})`
                     : 'Loading...'}
                 </Text>
                 <Text>
@@ -407,7 +407,7 @@ const Settings: React.FC = () => {
                 <div className="page-section-heading">
                   <Title level={5}>Recent Backups</Title>
                   <Text className="page-section-subtitle">
-                    The newest three backups in this workspace.
+                    The newest three backups.
                   </Text>
                 </div>
                 <List
