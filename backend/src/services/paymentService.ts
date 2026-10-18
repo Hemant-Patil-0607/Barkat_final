@@ -92,13 +92,12 @@ async function ensureReceipt(paymentId: number): Promise<void> {
     }
   }
 
-  // Generate receipt number
-  const last = await prisma.receipt.findFirst({ orderBy: { id: 'desc' }, select: { receiptNumber: true } })
-  let seq = 1
-  if (last?.receiptNumber) {
-    const m = last.receiptNumber.match(/^REC-(\d+)$/)
-    if (m) seq = parseInt(m[1], 10) + 1
-  }
+  // Generate receipt number (match Electron: MAX(CAST(SUBSTR(receipt_number, 5) AS INTEGER)) + 1)
+  const result = await prisma.$queryRawUnsafe<{ max_seq: number | null }[]>(
+    `SELECT MAX(CAST(SUBSTR(receipt_number, 5) AS INTEGER)) AS max_seq FROM receipts WHERE receipt_number GLOB 'REC-[0-9]*'`
+  )
+  const maxSeq = result[0]?.max_seq ?? 0
+  const seq = Math.max(1, maxSeq + 1)
   const receiptNumber = `REC-${String(seq).padStart(4, '0')}`
 
   await prisma.receipt.create({
@@ -131,6 +130,24 @@ export async function updatePayment(id: number, data: Record<string, unknown>, p
   if (data.payment_status !== undefined) update.paymentStatus = data.payment_status as string
 
   const updated = await prisma.payment.update({ where: { id }, data: update as never })
+
+  // Keep the receipt row in sync with the payment (Electron parity: update
+  // updates receipt snapshot fields when a receipt row exists; does not create
+  // a receipt for previously-pending payments).
+  const existingReceipt = await prisma.receipt.findUnique({ where: { paymentId: id } })
+  if (existingReceipt) {
+    const receiptUpdate: Record<string, unknown> = {}
+    if (data.payment_date !== undefined) receiptUpdate.receiptDate = new Date(data.payment_date as string)
+    if (data.payment_amount !== undefined || data.paymentAmount !== undefined) {
+      // Only update snapshotLetterTotal if no letter snapshot exists
+      if (!existingReceipt.snapshotLetterId) {
+        receiptUpdate.snapshotLetterTotal = normalizeMoney(Number(data.payment_amount ?? data.paymentAmount)) as never
+      }
+    }
+    if (Object.keys(receiptUpdate).length > 0) {
+      await prisma.receipt.update({ where: { paymentId: id }, data: receiptUpdate as never })
+    }
+  }
 
   const affectedLetters = new Set<number>()
   if (existing.letterId) affectedLetters.add(existing.letterId)
