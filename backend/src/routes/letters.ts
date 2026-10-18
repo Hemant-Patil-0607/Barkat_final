@@ -176,25 +176,40 @@ router.post('/detailed-calculation', requirePermission('letters:read'), async (r
     })
     if (!rate) return res.status(404).json({ error: 'Rate not found for this FY/unit type' })
 
-    const baseAmount = Number(unit.areaSqft) * Number(rate.ratePerSqft)
-    const gstAmount = Number(rate.gstPercent) > 0 ? baseAmount * (Number(rate.gstPercent) / 100) : 0
+    // ── Electron parity: detailed calculation is driven by the STORED letter ──
+    // (generateDetailedLetter reads getCurrentLetter first; if no letter exists it
+    // throws). Current-year charges in Electron are ONLY the base amount (na_tax,
+    // solar, cable and GST are not part of the detailed current-charges block —
+    // GST arrives via add-ons). amount_payable_after_due equals the grand total
+    // (no extra arrears penalty is added on top).
+    const existingLetter = await require('../db/prisma').prisma.maintenanceLetter.findUnique({
+      where: { unitId_financialYear: { unitId: uid, financialYear: fy } },
+      include: { addOns: { orderBy: { id: 'asc' } } },
+    })
+    if (!existingLetter) {
+      return res.status(404).json({ error: 'Maintenance letter not found for the specified project, unit, and financial year' })
+    }
+
+    const storedBaseAmount = Number(existingLetter.baseAmount ?? 0)
+    const storedArrears = Number(existingLetter.arrears ?? 0)
+    const storedDiscount = Number(existingLetter.discountAmount ?? 0)
+    const storedFinal = Number(existingLetter.finalAmount ?? 0)
+    const storedSnapshotRate = Number(existingLetter.snapshotRatePerSqft ?? 0)
+    const storedSnapshotPenalty = Number(existingLetter.snapshotPenaltyPercentage ?? 0)
+    const storedSnapshotDiscount = Number(existingLetter.snapshotDiscountPercentage ?? 0)
 
     const chargesConfig = await require('../db/prisma').prisma.projectChargesConfig.findUnique({ where: { projectId: pid } })
-    const naTax = Number(unit.areaSqft) * Number(chargesConfig?.naTaxRatePerSqft ?? 0)
-    const solar = Number(chargesConfig?.solarContribution ?? 0)
-    const cable = Number(chargesConfig?.cableCharges ?? 0)
+    const penaltyPct = storedSnapshotPenalty > 0
+      ? storedSnapshotPenalty
+      : Number(chargesConfig?.penaltyPercentage ?? rate.penaltyPercentage ?? 0)
+    const penaltyLabel = chargesConfig?.penaltyLabel === 'Late Payment Charges' ? 'Late Payment Charges' : 'Penalty'
+    const discountPct = storedSnapshotDiscount > 0
+      ? storedSnapshotDiscount
+      : (storedBaseAmount > 0 && storedDiscount > 0 ? (storedDiscount / storedBaseAmount) * 100 : 0)
 
-    const charges_breakdown = [
-      { description: 'Maintenance', amount: baseAmount },
-      ...(naTax > 0 ? [{ description: 'NA Tax', amount: naTax }] : []),
-      ...(solar > 0 ? [{ description: 'Solar Contribution', amount: solar }] : []),
-      ...(cable > 0 ? [{ description: 'Cable Charges', amount: cable }] : []),
-      ...(gstAmount > 0 ? [{ description: `GST (${rate.gstPercent}%)`, amount: gstAmount }] : []),
-    ]
-    const totalCurrentCharges = charges_breakdown.reduce((s, c) => s + c.amount, 0)
-
-    const penaltyPct = Number(chargesConfig?.penaltyPercentage ?? rate.penaltyPercentage ?? 0)
-    const discountPct = Number(chargesConfig?.earlyPaymentDiscountPercentage ?? 0)
+    const ratePerSqft = storedSnapshotRate > 0
+      ? storedSnapshotRate
+      : (unit.areaSqft > 0 ? storedBaseAmount / Number(unit.areaSqft) : Number(rate.ratePerSqft))
 
     // Arrears from previous FY letters (mirror of Electron's
     // calculateArrearsBreakdownForCurrentFinancialYear + stored-vs-computed
@@ -220,34 +235,47 @@ router.post('/detailed-calculation', requirePermission('letters:read'), async (r
     const computedTotal = normalizeMoney(
       computedBreakdown.reduce((s, e) => s + e.total_with_penalty, 0),
     )
-    const existingLetter = await require('../db/prisma').prisma.maintenanceLetter.findUnique({
-      where: { unitId_financialYear: { unitId: uid, financialYear: fy } },
-    })
     let arrears_breakdown: Array<{ financial_year: string; outstanding?: number; amount: number; penalty: number; total_with_penalty?: number }> =
       computedBreakdown.map((e) => ({ ...e, outstanding: e.amount }))
     let totalArrears = computedTotal
-    if (existingLetter) {
-      const storedTotal = normalizeMoney(Number((existingLetter as unknown as { arrears: unknown }).arrears ?? 0))
-      if (storedTotal <= 0) {
-        arrears_breakdown = []
-      } else if (Math.abs(storedTotal - computedTotal) > 0.01) {
-        arrears_breakdown = [{ financial_year: 'Brought Forward', amount: storedTotal, penalty: 0, total_with_penalty: storedTotal }]
-      }
-      totalArrears = storedTotal
+    if (storedArrears <= 0) {
+      arrears_breakdown = []
+    } else if (Math.abs(storedArrears - computedTotal) > 0.01) {
+      arrears_breakdown = [{ financial_year: 'Brought Forward', amount: storedArrears, penalty: 0, total_with_penalty: storedArrears }]
     }
+    totalArrears = storedArrears > 0 ? storedArrears : computedTotal
 
-    const totalBeforeDiscount = totalCurrentCharges + totalArrears
-    const discountAmount = totalCurrentCharges * (discountPct / 100)
-    const amountPayableBeforeDue = totalBeforeDiscount - discountAmount
-    const amountPayableAfterDue = totalBeforeDiscount + totalArrears * (penaltyPct / 100)
+    // Add-ons from the stored letter (Electron: getCurrentLetterAddOns).
+    const letterAddOns = (existingLetter.addOns ?? [])
+      .map((a: { addonName: string; addonAmount: unknown }) => ({ description: a.addonName, amount: Number(a.addonAmount) }))
+      .filter((a: { description: string; amount: number }) => a.amount > 0)
+
+    // Electron: calculateCurrentYearCharges returns base_amount only; na_tax/solar/cable = 0.
+    const baseAmount = storedBaseAmount
+    const naTax = 0
+    const solar = 0
+    const cable = 0
+    const charges_breakdown = letterAddOns
+    const totalCurrentCharges = baseAmount + charges_breakdown.reduce((s: number, c: { description: string; amount: number }) => s + c.amount, 0)
+
+    // Electron: totals
+    const totalBeforeDiscount = totalArrears + totalCurrentCharges
+    const discountAmount = storedDiscount
+    const amountPayableBeforeDue = storedFinal
+    const amountPayableAfterDue = totalBeforeDiscount
+
+    const dueDate = existingLetter.dueDate
+      ? (existingLetter.dueDate instanceof Date ? existingLetter.dueDate.toISOString().slice(0, 10) : String(existingLetter.dueDate))
+      : null
 
     res.json({
-      unit_details: { unit_number: unit.unitNumber, owner_name: unit.ownerName, plot_area: Number(unit.areaSqft), rate_per_sqft: Number(rate.ratePerSqft) },
+      unit_details: { unit_number: unit.unitNumber, owner_name: unit.ownerName, plot_area: Number(unit.areaSqft), rate_per_sqft: ratePerSqft },
       arrears_breakdown,
       source_arrears_history: sourceArrearsHistory,
       penalty_percentage: penaltyPct,
+      penalty_label: penaltyLabel,
       discount_percentage: discountPct,
-      due_date: null,
+      due_date: dueDate,
       current_year_charges: { base_amount: baseAmount, na_tax: naTax, solar_contribution: solar, cable_charges: cable },
       charges_breakdown,
       totals: {
@@ -257,6 +285,8 @@ router.post('/detailed-calculation', requirePermission('letters:read'), async (r
         early_payment_discount: discountAmount,
         amount_payable_before_due: amountPayableBeforeDue,
         amount_payable_after_due: amountPayableAfterDue,
+        penalty_percentage: penaltyPct,
+        penalty_label: penaltyLabel,
       },
     })
   } catch (e) { next(e) }
