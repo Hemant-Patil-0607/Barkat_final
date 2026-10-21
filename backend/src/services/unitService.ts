@@ -19,12 +19,20 @@ function normalizeStatus(s: string | undefined): string {
 
 export async function listUnits(projectIds?: number[] | null, projectId?: number) {
   const where: Record<string, unknown> = {}
+  // D19: an explicit projectId query must respect the caller's project scope
+  // (same guard as getUnitById / excelService — previously bypassable).
+  if (projectId && projectIds && !projectIds.includes(projectId)) {
+    throw new AppError(403, 'Access denied to this project', 'FORBIDDEN')
+  }
   if (projectId) where.projectId = projectId
   else if (projectIds) where.projectId = { in: projectIds }
   return prisma.unit.findMany({ where: where as never, orderBy: [{ projectId: 'asc' }, { unitNumber: 'asc' }], include: { project: { select: { name: true } } } })
 }
 
 export async function getUnitById(id: number, projectIds?: number[] | null) {
+  // D23: a non-finite :id (e.g. "null") reaching Prisma throws a validation
+  // 500 — treat it as a plain missing record instead.
+  if (!Number.isFinite(id)) throw new AppError(404, 'Unit not found', 'NOT_FOUND')
   const unit = await prisma.unit.findUnique({ where: { id } })
   if (!unit) throw new AppError(404, 'Unit not found', 'NOT_FOUND')
   if (projectIds && !projectIds.includes(unit.projectId)) throw new AppError(403, 'Access denied', 'FORBIDDEN')
@@ -37,6 +45,7 @@ export async function createUnit(data: Record<string, unknown>, projectIds?: num
   if (projectIds && !projectIds.includes(projectId)) throw new AppError(403, 'Access denied to this project', 'FORBIDDEN')
   if (!data.unit_number && !data.unitNumber) throw new AppError(400, 'unit_number is required', 'VALIDATION_ERROR')
 
+  const unitContact = data.contact_number ?? data.contactNumber
   const area = Number(data.area_sqft ?? data.areaSqft)
   if (!area || area <= 0) throw new AppError(400, 'Valid area_sqft is required', 'VALIDATION_ERROR')
 
@@ -48,7 +57,7 @@ export async function createUnit(data: Record<string, unknown>, projectIds?: num
       unitType: normalizeUnitType(data.unit_type as string),
       areaSqft: area as never,
       ownerName: String(data.owner_name ?? data.ownerName ?? 'Unknown').trim(),
-      contactNumber: (data.contact_number ?? data.contactNumber as string) || null,
+      contactNumber: unitContact !== undefined && unitContact !== null && unitContact !== '' ? String(unitContact) : null,
       email: (data.email as string) || null,
       billingAddress: (data.billing_address ?? data.billingAddress as string) || null,
       residentAddress: (data.resident_address ?? data.residentAddress as string) || null,
@@ -66,7 +75,7 @@ export async function updateUnit(id: number, data: Record<string, unknown>, proj
   if (data.unit_type !== undefined) update.unitType = normalizeUnitType(data.unit_type as string)
   if (data.area_sqft !== undefined || data.areaSqft !== undefined) update.areaSqft = Number(data.area_sqft ?? data.areaSqft)
   if (data.owner_name !== undefined || data.ownerName !== undefined) update.ownerName = String(data.owner_name ?? data.ownerName).trim()
-  if (data.contact_number !== undefined) update.contactNumber = data.contact_number as string || null
+  if (data.contact_number !== undefined) update.contactNumber = data.contact_number ? String(data.contact_number) : null
   if (data.email !== undefined) update.email = data.email as string || null
   if (data.billing_address !== undefined) update.billingAddress = data.billing_address as string || null
   if (data.resident_address !== undefined) update.residentAddress = data.resident_address as string || null

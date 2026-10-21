@@ -1,6 +1,11 @@
 import { prisma } from '../db/prisma'
+import { AppError } from '../middleware/error'
 
 export async function getFinancialReport(projectIds?: number[] | null, projectId?: number, filters?: Record<string, unknown>) {
+  // D19: an explicit projectId query must respect the caller's project scope.
+  if (projectId && projectIds && !projectIds.includes(projectId)) {
+    throw new AppError(403, 'Access denied to this project', 'FORBIDDEN')
+  }
   const whereProject = projectId ? { projectId } : projectIds ? { projectId: { in: projectIds } } : undefined
 
   const units = await prisma.unit.findMany({
@@ -119,6 +124,10 @@ export async function getFinancialReport(projectIds?: number[] | null, projectId
 
 export async function getAvailableFinancialYears(projectIds?: number[] | null, projectId?: number) {
   const where: Record<string, unknown> = {}
+  // D19: same explicit-projectId scope guard as getFinancialReport.
+  if (projectId && projectIds && !projectIds.includes(projectId)) {
+    throw new AppError(403, 'Access denied to this project', 'FORBIDDEN')
+  }
   if (projectId) where.projectId = projectId
   else if (projectIds) where.projectId = { in: projectIds }
 

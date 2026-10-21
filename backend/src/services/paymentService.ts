@@ -16,6 +16,10 @@ export async function recalcLetterState(letterId: number): Promise<void> {
 
 export async function listPayments(projectIds?: number[] | null, projectId?: number) {
   const where: Record<string, unknown> = {}
+  // D19: same explicit-projectId scope guard as unitService.
+  if (projectId && projectIds && !projectIds.includes(projectId)) {
+    throw new AppError(403, 'Access denied to this project', 'FORBIDDEN')
+  }
   if (projectId) where.projectId = projectId
   else if (projectIds) where.projectId = { in: projectIds }
   return prisma.payment.findMany({
@@ -93,8 +97,11 @@ async function ensureReceipt(paymentId: number): Promise<void> {
   }
 
   // Generate receipt number (match Electron: MAX(CAST(SUBSTR(receipt_number, 5) AS INTEGER)) + 1)
+  // D14: the Electron/SQLite GLOB predicate is invalid on PostgreSQL
+  // (ERROR 42601 "syntax error at or near GLOB") — every payment creation
+  // 500'd at receipt generation. Same sequence via POSIX regex.
   const result = await prisma.$queryRawUnsafe<{ max_seq: number | null }[]>(
-    `SELECT MAX(CAST(SUBSTR(receipt_number, 5) AS INTEGER)) AS max_seq FROM receipts WHERE receipt_number GLOB 'REC-[0-9]*'`
+    `SELECT MAX(CAST(SUBSTR(receipt_number, 5) AS INTEGER)) AS max_seq FROM receipts WHERE receipt_number ~ '^REC-[0-9]+$'`
   )
   const maxSeq = result[0]?.max_seq ?? 0
   const seq = Math.max(1, maxSeq + 1)

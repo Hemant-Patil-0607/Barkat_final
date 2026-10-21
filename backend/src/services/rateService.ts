@@ -3,12 +3,18 @@ import { AppError } from '../middleware/error'
 
 export async function listRates(projectIds?: number[] | null, projectId?: number) {
   const where: Record<string, unknown> = {}
+  // D19: same explicit-projectId scope guard as unitService.
+  if (projectId && projectIds && !projectIds.includes(projectId)) {
+    throw new AppError(403, 'Access denied', 'FORBIDDEN')
+  }
   if (projectId) where.projectId = projectId
   else if (projectIds) where.projectId = { in: projectIds }
   return prisma.maintenanceRate.findMany({ where: where as never, orderBy: { financialYear: 'desc' }, include: { slabs: true } })
 }
 
 export async function getRateById(id: number, projectIds?: number[] | null) {
+  // D23: non-finite :id reaching Prisma throws a validation 500.
+  if (!Number.isFinite(id)) throw new AppError(404, 'Rate not found', 'NOT_FOUND')
   const rate = await prisma.maintenanceRate.findUnique({ where: { id }, include: { slabs: true } })
   if (!rate) throw new AppError(404, 'Rate not found', 'NOT_FOUND')
   if (projectIds && !projectIds.includes(rate.projectId)) throw new AppError(403, 'Access denied', 'FORBIDDEN')

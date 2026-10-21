@@ -13,12 +13,13 @@ import {
   MenuOutlined,
   CloseOutlined,
   MenuFoldOutlined,
+  LogoutOutlined,
   MenuUnfoldOutlined
 } from '@ant-design/icons'
 import { useRouter, usePathname } from 'next/navigation'
 import { useAuth } from '@/contexts/AuthContext'
 import { useWorkingProject } from '@/contexts/WorkingProjectContext'
-import { isCloudMode } from '@/services/apiClient'
+import { isCloudMode, isAuthenticated } from '@/services/apiClient'
 import { apiBridge } from '@/services/apiBridge'
 import BreadcrumbNavigation from './BreadcrumbNavigation'
 
@@ -64,7 +65,7 @@ const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const [isSmallMobile, setIsSmallMobile] = useState(false)
   const router = useRouter()
   const pathname = usePathname()
-  const { hasPermission, user } = useAuth()
+  const { hasPermission, user, logout } = useAuth()
   const { workingProjectId, setWorkingProjectId } = useWorkingProject()
   const [projects, setProjects] = useState<Array<{ id: number; name: string }>>([])
   const {
@@ -80,18 +81,32 @@ const AppShell: React.FC<AppShellProps> = ({ children }) => {
   }, [])
 
   useEffect(() => {
-    if (!isCloudMode()) return
+    // D16: skip the fetch while unauthenticated (e.g. the public /login screen
+    // mounts inside AppShell) — otherwise the probe 401s and logs a console
+    // error on every fresh session. The pathname dep refetches after login.
+    if (!isCloudMode() || !isAuthenticated()) return
     let cancelled = false
+    // Refetch on route change so projects created/renamed on other pages
+    // appear in the society switcher without a manual reload.
     apiBridge.projects.getAll().then((data) => {
       if (cancelled) return
       const list = (data as unknown as Array<{ id: number; name: string }>).map((p) => ({ id: p.id, name: p.name }))
       setProjects(list)
-      if (workingProjectId === null && list.length > 0) {
+      // Auto-select only if the user has no saved working project yet.
+      // Read the persisted value freshly instead of the stale closure value —
+      // otherwise a slow in-flight fetch can overwrite the user's selection.
+      let saved: number | null = null
+      try {
+        const raw = Number(window.localStorage.getItem('barkat-working-project'))
+        if (Number.isFinite(raw) && raw > 0) saved = raw
+      } catch { /* ignore */ }
+      if (saved === null && list.length > 0) {
         setWorkingProjectId(list[0].id)
       }
     }).catch(() => { /* ignore */ })
     return () => { cancelled = true }
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname])
 
   const routeMeta = useMemo(() => {
     const routes: Record<string, { title: string }> = {
@@ -273,6 +288,23 @@ const AppShell: React.FC<AppShellProps> = ({ children }) => {
               </Tag>
             ))}
           </div>
+          {/* D18: log-out control — the AuthContext.logout API existed but no UI
+              called it (desktop parity: neither app had a control). Wired here
+              so the session-destroy / protected-route workflow is exercisable. */}
+          <Button
+            type="link"
+            size="small"
+            icon={<LogoutOutlined />}
+            onClick={() => { void logout(); router.push('/login') }}
+            aria-label="Log out"
+            style={{
+              color: 'rgba(255,255,255,0.85)',
+              margin: '8px 0 0',
+              padding: 0,
+            }}
+          >
+            Log out
+          </Button>
         </div>
       )}
     </>

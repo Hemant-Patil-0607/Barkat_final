@@ -231,12 +231,12 @@ export const apiClient = {
   /** Auth */
   auth: {
     login: (email: string, password: string) =>
-      httpFetch<{ accessToken: string; refreshToken: string; user: unknown }>('/api/auth/login', {
+      httpFetch<{ access_token: string; refresh_token: string; user: unknown }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email, password }),
       }),
     refresh: (refreshToken: string) =>
-      httpFetch<{ accessToken: string; refreshToken: string }>('/api/auth/refresh', {
+      httpFetch<{ access_token: string; refresh_token: string }>('/api/auth/refresh', {
         method: 'POST',
         body: JSON.stringify({ refreshToken }),
       }),

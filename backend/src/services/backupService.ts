@@ -122,7 +122,12 @@ export async function createCloudBackup(
 }
 
 export async function listBackups(limit = 20) {
-  return prisma.backupLog.findMany({ orderBy: { createdAt: 'desc' }, take: limit })
+  const rows = await prisma.backupLog.findMany({ orderBy: { createdAt: 'desc' }, take: limit })
+  // sizeBytes is stored as BigInt — JSON.stringify throws on BigInt, so convert it only
+  return rows.map((r) => ({
+    ...r,
+    sizeBytes: r.sizeBytes === null ? null : Number(r.sizeBytes),
+  }))
 }
 
 export async function verifyBackup(id: string) {
@@ -307,15 +312,40 @@ export async function restoreFromBackup(
   const restoredTables: Record<string, number> = {}
   await prisma.$transaction(
     async (tx) => {
+      // D22: user_project_access and file_assets are not part of the backup
+      // artifact, but DELETE FROM "projects" cascades those FK relationships
+      // away — snapshot them first and re-create after projects are restored
+      // so restricted users keep their project access (and file records
+      // survive the round-trip).
+      const projectGrants = await tx.userProjectAccess.findMany()
+      const txAny = tx as unknown as Record<string, { findMany: () => Promise<unknown[]>; create: (a: unknown) => Promise<unknown> }>
+      const fileAssets = await txAny.fileAsset.findMany()
       for (const t of [...RESTORE_INSERT_ORDER].reverse()) {
         await tx.$executeRawUnsafe(`DELETE FROM "${t}"`)
       }
       for (const t of RESTORE_INSERT_ORDER) {
         const rows = tables[t] as Record<string, unknown>[]
-        for (const row of rows) {
-          await (tx as unknown as Record<string, { create: (a: unknown) => Promise<unknown> }>)[toModel(t)].create({ data: { ...row } })
+        for (const rawRow of rows) {
+          // D21: createCloudBackup serializes rows with raw DB column names
+          // (SELECT * — snake_case). Prisma create takes its own camelCase
+          // field names, so translate keys before insert.
+          const data: Record<string, unknown> = {}
+          for (const [k, v] of Object.entries(rawRow)) {
+            data[k.replace(/_([a-zA-Z0-9])/g, (_m, c) => c.toUpperCase())] = v
+          }
+          await ((tx as unknown as Record<string, { create: (a: unknown) => Promise<unknown> }>)[toModel(t)]).create({ data })
         }
         restoredTables[t] = rows.length
+        if (t === 'projects') {
+          for (const grant of projectGrants) {
+            await tx.userProjectAccess.create({
+              data: { ...grant },
+            })
+          }
+        }
+      }
+      for (const asset of fileAssets) {
+        await txAny.fileAsset.create({ data: asset })
       }
     },
     { timeout: 120000 },

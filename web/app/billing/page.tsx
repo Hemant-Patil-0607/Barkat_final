@@ -2803,7 +2803,7 @@ const BillingPageContent: React.FC = () => {
         title={`Letter Breakdown for ${currentLetter?.unit_number} (${currentLetter?.financial_year})`}
         open={addOnsModalVisible}
         onCancel={handleCloseBreakdownModal}
-        destroyOnClose
+        destroyOnHidden
         width={900}
         footer={null}
         className="mobile-fullscreen-modal letter-breakdown-modal"

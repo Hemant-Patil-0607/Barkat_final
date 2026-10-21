@@ -26,11 +26,15 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined)
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<AuthUser | null>(() => getStoredUser<AuthUser>())
-  const [isLoading, setIsLoading] = useState<boolean>(() => {
-    // If token exists but user not yet verified, we need to verify
-    return getAuthToken() !== null && getStoredUser<AuthUser>() === null
-  })
+  // D15: useState initializers previously read localStorage synchronously
+  // (`getStoredUser()` / `getAuthToken()`), which diverged between the SSR
+  // render (no window -> null/empty) and the first client render (tokens
+  // present -> full shell). React therefore logged a hydration mismatch on
+  // every authenticated page and re-rendered the tree client-side. Initial
+  // state must be deterministic on both sides; the mount effect below
+  // resolves the real auth state from storage/token once hydrated.
+  const [user, setUser] = useState<AuthUser | null>(null)
+  const [isLoading, setIsLoading] = useState<boolean>(true)
 
   const refreshUser = useCallback(async () => {
     const token = getAuthToken()
@@ -61,7 +65,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = useCallback(async (email: string, password: string) => {
     const res = await apiClient.auth.login(email, password)
-    storeTokens(res.accessToken, res.refreshToken)
+    storeTokens(res.access_token, res.refresh_token)
     const u = res.user as AuthUser
     // Fetch full user profile (with permissions/projectIds)
     try {

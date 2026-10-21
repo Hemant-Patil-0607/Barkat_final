@@ -12,6 +12,26 @@ router.get('/', requirePermission('projects:read'), async (req, res, next) => {
   try { res.json(await projectService.listProjects(req.user!.projectIds)) } catch (e) { next(e) }
 })
 
+// Dashboard stats (static path — must be declared BEFORE '/:id' or the
+// single-segment matcher captures 'stats' / 'setup-summaries' as an id).
+router.get('/stats/dashboard', requirePermission('dashboard:read'), async (req, res, next) => {
+  try {
+    const filters: { financialYear?: string; unitType?: string; status?: string } = {}
+    if (req.query.financialYear) filters.financialYear = String(req.query.financialYear)
+    if (req.query.unitType) filters.unitType = String(req.query.unitType)
+    if (req.query.status) filters.status = String(req.query.status)
+    res.json(await projectService.getDashboardStats(req.user!.projectIds, filters))
+  } catch (e) { next(e) }
+})
+
+// Setup summaries (static path — declared before '/:id' for the same reason).
+router.get('/setup-summaries', requirePermission('projects:read'), async (req, res, next) => {
+  try {
+    const fy = req.query.financialYear ? String(req.query.financialYear) : undefined
+    res.json(await projectService.getSetupSummaries(req.user!.projectIds, fy))
+  } catch (e) { next(e) }
+})
+
 router.get('/:id', requirePermission('projects:read'), async (req, res, next) => {
   try { res.json(await projectService.getProjectById(Number(req.params.id), req.user!.projectIds)) } catch (e) { next(e) }
 })
@@ -60,25 +80,6 @@ router.put('/:id/charges-config', requirePermission('projects:write'), async (re
   try {
     if (req.user!.projectIds && !req.user!.projectIds.includes(Number(req.params.id))) return res.status(403).json({ error: 'Access denied', code: 'FORBIDDEN' })
     res.json(await projectService.saveChargesConfig({ ...req.body, projectId: Number(req.params.id) }))
-  } catch (e) { next(e) }
-})
-
-// Dashboard stats
-router.get('/stats/dashboard', requirePermission('dashboard:read'), async (req, res, next) => {
-  try {
-    const filters: { financialYear?: string; unitType?: string; status?: string } = {}
-    if (req.query.financialYear) filters.financialYear = String(req.query.financialYear)
-    if (req.query.unitType) filters.unitType = String(req.query.unitType)
-    if (req.query.status) filters.status = String(req.query.status)
-    res.json(await projectService.getDashboardStats(req.user!.projectIds, filters))
-  } catch (e) { next(e) }
-})
-
-// Setup summaries
-router.get('/setup-summaries', requirePermission('projects:read'), async (req, res, next) => {
-  try {
-    const fy = req.query.financialYear ? String(req.query.financialYear) : undefined
-    res.json(await projectService.getSetupSummaries(req.user!.projectIds, fy))
   } catch (e) { next(e) }
 })
 

@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { authenticate } from '../middleware/auth'
 import { requirePermission } from '../middleware/rbac'
+import { AppError } from '../middleware/error'
 import * as whatsappService from '../services/whatsappService'
 import { prisma } from '../db/prisma'
 
@@ -89,6 +90,11 @@ router.get('/logs', requirePermission('whatsapp:read'), async (req, res, next) =
   try {
     const projectId = req.query.projectId ? Number(req.query.projectId) : undefined
     const where: Record<string, unknown> = {}
+    // D19: same explicit-projectId scope guard as the other list endpoints.
+    if (projectId && req.user!.projectIds && !req.user!.projectIds.includes(projectId)) {
+      next(new AppError(403, 'Access denied to this project', 'FORBIDDEN'))
+      return
+    }
     if (projectId) where.projectId = projectId
     else if (req.user!.projectIds) where.projectId = { in: req.user!.projectIds }
     const logs = await prisma.whatsAppLog.findMany({ where: where as never, orderBy: { createdAt: 'desc' }, take: 100 })

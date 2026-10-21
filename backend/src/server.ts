@@ -42,9 +42,12 @@ app.use(
 )
 
 // Stricter rate limiting for auth
+// Brute-force guard. Defaults: 10 attempts / 15 min. Env-tunable for staging/E2E
+// because token *refreshes* also consume attempts — behind one office IP a few
+// active users can exhaust the default window with only legitimate traffic.
 const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 10,
+  windowMs: Number(process.env.AUTH_RATE_LIMIT_WINDOW_MS ?? 15 * 60 * 1000),
+  max: Number(process.env.AUTH_RATE_LIMIT_MAX_REQUESTS ?? 10),
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many login attempts, try again later', code: 'RATE_LIMITED' },

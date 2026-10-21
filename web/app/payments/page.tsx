@@ -2125,7 +2125,7 @@ const PaymentsPage: React.FC = () => {
         title={`Receipt - ${currentReceiptPayment?.unit_number}`}
         open={receiptPreviewVisible}
         onCancel={handleCloseReceiptPreview}
-        destroyOnClose
+        destroyOnHidden
         width={700}
         footer={null}
         className="mobile-fullscreen-modal"

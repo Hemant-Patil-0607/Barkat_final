@@ -1,4 +1,5 @@
 import { prisma } from '../db/prisma'
+import type { Prisma } from '@prisma/client'
 import { AppError } from '../middleware/error'
 import { normalizeMoney } from '../utils/money'
 import { recalcLetterState } from './paymentService'
@@ -27,15 +28,21 @@ function formatPercentageLabel(value: number): string {
   return value.toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')
 }
 
-async function syncManagedGstAddOn(letterId: number, gstPercent: number, gstAmount: number): Promise<void> {
-  const existingAddOns = await prisma.addOn.findMany({ where: { letterId }, select: { id: true, addonName: true } })
+// D12: accept the transaction client. Both helpers mutate the letter/add-on
+// rows; calling them from inside $transaction on the plain `prisma` client
+// self-deadlocked the recalculation (non-tx UPDATE waited forever on the row
+// lock held by the same call's own transaction → P2028 after the tx timeout).
+type DbClient = Prisma.TransactionClient | typeof prisma
+
+async function syncManagedGstAddOn(letterId: number, gstPercent: number, gstAmount: number, client: DbClient = prisma): Promise<void> {
+  const existingAddOns = await client.addOn.findMany({ where: { letterId }, select: { id: true, addonName: true } })
   for (const addOn of existingAddOns) {
     if (isManagedGstAddOn(addOn.addonName)) {
-      await prisma.addOn.delete({ where: { id: addOn.id } })
+      await client.addOn.delete({ where: { id: addOn.id } })
     }
   }
   if (gstAmount > 0) {
-    await prisma.addOn.create({
+    await client.addOn.create({
       data: { letterId, addonName: `GST (${formatPercentageLabel(gstPercent)}%)`, addonAmount: normalizeMoney(gstAmount) as never },
     })
   }
@@ -201,6 +208,10 @@ export async function getSourceArrearsHistoryEntries(params: {
 
 export async function listLetters(projectIds?: number[] | null, projectId?: number) {
   const where: Record<string, unknown> = {}
+  // D19: same explicit-projectId scope guard as unitService.
+  if (projectId && projectIds && !projectIds.includes(projectId)) {
+    throw new AppError(403, 'Access denied to this project', 'FORBIDDEN')
+  }
   if (projectId) where.projectId = projectId
   else if (projectIds) where.projectId = { in: projectIds }
   return prisma.maintenanceLetter.findMany({
@@ -211,6 +222,8 @@ export async function listLetters(projectIds?: number[] | null, projectId?: numb
 }
 
 export async function getLetterById(id: number, projectIds?: number[] | null) {
+  // D23: non-finite :id reaching Prisma throws a validation 500.
+  if (!Number.isFinite(id)) throw new AppError(404, 'Letter not found', 'NOT_FOUND')
   const letter = await prisma.maintenanceLetter.findUnique({
     where: { id },
     include: { unit: true, project: true, addOns: true },
@@ -383,15 +396,15 @@ export async function deleteAddOn(id: number, projectIds?: number[] | null) {
   await recalcLetterState(addon.letterId)
 }
 
-async function recalcLetterTotals(letterId: number): Promise<void> {
-  const letter = await prisma.maintenanceLetter.findUnique({ where: { id: letterId }, include: { addOns: true } })
+async function recalcLetterTotals(letterId: number, client: DbClient = prisma): Promise<void> {
+  const letter = await client.maintenanceLetter.findUnique({ where: { id: letterId }, include: { addOns: true } })
   if (!letter) return
   // addOns includes GST add-on; separate it
   const addOnsTotal = letter.addOns.reduce((s, a) => s + Number(a.addonAmount), 0)
   // final = base + arrears + addOns - discount (GST already in addOns if present)
   // But baseAmount already excludes GST in stored model; GST is in addOns
   const final = normalizeMoney(Number(letter.baseAmount) + Number(letter.arrears) + addOnsTotal - Number(letter.discountAmount))
-  await prisma.maintenanceLetter.update({ where: { id: letterId }, data: { finalAmount: final as never } })
+  await client.maintenanceLetter.update({ where: { id: letterId }, data: { finalAmount: final as never } })
 }
 
 // ---------------------------------------------------------------------------
@@ -619,6 +632,9 @@ async function calculateLetterSnapshot(params: {
 }
 
 export async function recalculateFromCurrentRate(letterId: number, projectIds?: number[] | null) {
+  // D12: default interactive-transaction timeout is 5s; the recalculation does
+  // rate/discount/add-on reads plus writes and hit 5014ms in the runtime check,
+  // throwing "Transaction already closed". Extend the transaction budget.
   return prisma.$transaction(async (tx) => {
     const letter = await tx.maintenanceLetter.findUnique({ where: { id: letterId } })
     if (!letter) throw new AppError(404, 'Maintenance letter not found', 'NOT_FOUND')
@@ -653,8 +669,8 @@ export async function recalculateFromCurrentRate(letterId: number, projectIds?: 
       },
     })
 
-    await syncManagedGstAddOn(letterId, snapshot.rateConfig.gstPercent, snapshot.gstAmount)
-    await recalcLetterTotals(letterId)
+    await syncManagedGstAddOn(letterId, snapshot.rateConfig.gstPercent, snapshot.gstAmount, tx)
+    await recalcLetterTotals(letterId, tx)
 
     const updatedLetter = await tx.maintenanceLetter.findUnique({
       where: { id: letterId },
@@ -663,7 +679,7 @@ export async function recalculateFromCurrentRate(letterId: number, projectIds?: 
     if (!updatedLetter) throw new AppError(404, 'Could not load recalculated letter', 'NOT_FOUND')
 
     return updatedLetter
-  })
+  }, { timeout: 20000, maxWait: 10000 })
 }
 
 // Helper for detailed PDF (C-1): find letter by project/unit/FY

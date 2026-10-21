@@ -117,6 +117,10 @@ export async function getPaymentLinkByToken(token: string) {
 
 export async function listPaymentLinks(projectIds?: number[] | null, projectId?: number) {
   const where: Record<string, unknown> = {}
+  // D19: same explicit-projectId scope guard as unitService.
+  if (projectId && projectIds && !projectIds.includes(projectId)) {
+    throw new AppError(403, 'Access denied', 'FORBIDDEN')
+  }
   if (projectId) where.projectId = projectId
   else if (projectIds) where.projectId = { in: projectIds }
   return prisma.paymentLink.findMany({ where: where as never, orderBy: { createdAt: 'desc' } })

@@ -116,13 +116,22 @@ const Settings: React.FC = () => {
     try {
       setImporting(true)
       message.loading({ content: 'Validating backup...', key: 'backup_import', duration: 0 })
+      // D20: the server-side preview contract (CHG3-011) is { valid, counts,
+      // warnings, errors } — it has no `success`/`error` fields, so a VALID
+      // preview used to be rejected as "Could not import the backup: undefined".
       const preview = await apiBridge.backup.restoreBackup(picked) as BackupRestoreResult & {
+        valid?: boolean
         counts?: Record<string, number>
         warnings?: string[]
         errors?: string[]
       }
-      if (!preview.success) {
-        message.error({ content: `Could not import the backup: ${preview.error}`, key: 'backup_import' })
+      const previewOk = preview.success === true || preview.valid === true
+      if (!previewOk) {
+        const detail =
+          [preview.error ?? '', preview.errors ? preview.errors.join('; ') : '']
+            .filter((part) => part.length > 0)
+            .join('; ') || 'unknown validation error'
+        message.error({ content: `Could not import the backup: ${detail}`, key: 'backup_import' })
         return
       }
       const total = Object.values(preview.counts || {}).reduce((s, n) => s + Number(n || 0), 0)

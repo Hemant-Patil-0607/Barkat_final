@@ -738,7 +738,7 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
       style={{ maxWidth: '95vw', maxHeight: '90vh', top: 20 }}
       styles={{ body: { maxHeight: 'calc(90vh - 100px)', overflowY: 'auto', padding: '16px 24px' } }}
       className="maintenance-rate-modal"
-      destroyOnClose
+      destroyOnHidden
     >
       <div style={{ marginBottom: 20 }}>
         <div style={{ marginBottom: 12 }}>

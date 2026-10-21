@@ -115,6 +115,9 @@ interface MaintenanceLetter {
   pdf_path?: string
   pdf_storage_key?: string
   pdf_storage_url?: string
+  // D10: cloud API nests the joined unit/project (Prisma include)
+  unit?: { unit_number?: string; owner_name?: string; sector_code?: string; unit_type?: string } | null
+  project?: { name?: string } | null
   add_ons?: LetterAddOn[]
 }
 
@@ -131,6 +134,65 @@ interface BatchLetterResult {
   skipped: number
   ids: number[]
 }
+
+// D11: ALL apiClient responses are normalized camelCase → snake_case. That is
+// correct for the Electron-preload flat types, but LetterRecalculationContext
+// is defined (and consumed) in camelCase, so the UI read every field as
+// undefined and always showed "Recalculation blocked". Reverse the key
+// normalization for this payload only.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function snakeToCamelKeys(obj: any): any {
+  if (obj === null || obj === undefined || typeof obj !== 'object') return obj
+  if (Array.isArray(obj)) return obj.map(snakeToCamelKeys)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const out: Record<string, any> = {}
+  for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+    const camel = k.replace(/_([a-z])/g, (_, c) => c.toUpperCase())
+    out[camel] = snakeToCamelKeys(v)
+  }
+  return out
+}
+
+// D10: the cloud letters API returns Prisma includes as NESTED objects
+// (`unit: { unitNumber, ... }`, `project: { name }`), while the web UI and the
+// Electron preload types expect FLAT fields on each letter (unit_number,
+// owner_name, sector_code, project_name). The apiClient snake_case normalizer
+// converts the nested keys but never flattens them. Flatten unit/project into
+// the letter record, mirroring the desktop join shape.
+function flattenLetterUnit(letter: MaintenanceLetter): MaintenanceLetter {
+  const out: MaintenanceLetter = { ...letter }
+  if (out.unit && typeof out.unit === 'object') {
+    const nestedUnit = out.unit as { unit_number?: string; owner_name?: string; sector_code?: string; unit_type?: string }
+    out.unit_number = out.unit_number ?? nestedUnit.unit_number ?? undefined
+    out.owner_name = out.owner_name ?? nestedUnit.owner_name ?? undefined
+    out.sector_code = out.sector_code ?? nestedUnit.sector_code ?? undefined
+    out.unit_type = out.unit_type ?? nestedUnit.unit_type ?? undefined
+  }
+  if (out.project && typeof out.project === 'object') {
+    const nestedProject = out.project as { name?: string }
+    out.project_name = out.project_name ?? nestedProject.name ?? undefined
+  }
+  return out
+}
+
+// D13: same nested-include shape as D10 but for PAYMENTS — the cloud API
+// returns `unit: { unitNumber, ... }` and `receipt: { receiptNumber, ... }`
+// while the UI (and Electron preload types) read flat unit_number / owner_name
+// / receipt_number. Flatten both into the payment record.
+function flattenPaymentUnit(payment: Payment): Payment {
+  const out: Payment = { ...payment }
+  if (out.unit && typeof out.unit === 'object') {
+    const nestedUnit = out.unit as { unit_number?: string; owner_name?: string }
+    out.unit_number = out.unit_number ?? nestedUnit.unit_number ?? undefined
+    out.owner_name = out.owner_name ?? nestedUnit.owner_name ?? undefined
+  }
+  if (out.receipt && typeof out.receipt === 'object') {
+    const nestedReceipt = out.receipt as { receipt_number?: string }
+    out.receipt_number = out.receipt_number ?? nestedReceipt.receipt_number ?? undefined
+  }
+  return out
+}
+
 
 interface MaintenanceRate {
   id?: number
@@ -170,6 +232,9 @@ interface Payment {
   receipt_number?: string
   financial_year?: string
   reference_number?: string
+  // D13: cloud API nests the joined unit/receipt (Prisma include)
+  unit?: { unit_number?: string; owner_name?: string } | null
+  receipt?: { receipt_number?: string } | null
 }
 
 interface ProjectSectorPaymentConfig {
@@ -300,12 +365,12 @@ const cloud = {
   },
 
   letters: {
-    getAll: () => apiClient.get<MaintenanceLetter[]>('/api/letters/'),
-    getByProject: (projectId: number) =>
-      apiClient.get<MaintenanceLetter[]>(`/api/letters/${buildQuery({ projectId })}`),
-    getById: (id: number) => apiClient.get<MaintenanceLetter>(`/api/letters/${id}`),
-    update: (id: number, updates: Partial<MaintenanceLetter>) =>
-      apiClient.patch<MaintenanceLetter>(`/api/letters/${id}`, updates),
+    getAll: async () => ((await apiClient.get<MaintenanceLetter[]>('/api/letters/')).map(flattenLetterUnit)),
+    getByProject: async (projectId: number) =>
+      ((await apiClient.get<MaintenanceLetter[]>(`/api/letters/${buildQuery({ projectId })}`)).map(flattenLetterUnit)),
+    getById: async (id: number) => flattenLetterUnit(await apiClient.get<MaintenanceLetter>(`/api/letters/${id}`)),
+    update: async (id: number, updates: Partial<MaintenanceLetter>) =>
+      flattenLetterUnit(await apiClient.patch<MaintenanceLetter>(`/api/letters/${id}`, updates)),
     createBatch: (params: {
       projectId: number
       unitIds?: number[]
@@ -348,10 +413,10 @@ const cloud = {
     }) => apiClient.post<LetterAddOn>('/api/letters/addons', params),
     deleteAddOn: (id: number) =>
       apiClient.del<{ success: boolean }>(`/api/letters/addons/${id}`),
-    getRecalculationContext: (id: number) =>
-      apiClient.get<LetterRecalculationContext>(`/api/letters/${id}/recalculation-context`),
-    recalculateFromCurrentRate: (id: number) =>
-      apiClient.post<MaintenanceLetter>(`/api/letters/${id}/recalculate`, {}),
+    getRecalculationContext: async (id: number) =>
+      (snakeToCamelKeys(await apiClient.get<LetterRecalculationContext>(`/api/letters/${id}/recalculation-context`))) as LetterRecalculationContext,
+    recalculateFromCurrentRate: async (id: number) =>
+      flattenLetterUnit(await apiClient.post<MaintenanceLetter>(`/api/letters/${id}/recalculate`, {})),
   },
 
   rates: {
@@ -372,12 +437,12 @@ const cloud = {
   },
 
   payments: {
-    getAll: () => apiClient.get<Payment[]>('/api/payments/'),
-    getByProject: (projectId: number) =>
-      apiClient.get<Payment[]>(`/api/payments/${buildQuery({ projectId })}`),
-    create: (payment: Payment) => apiClient.post<Payment>('/api/payments/', payment),
-    update: (id: number, payment: Partial<Payment>) =>
-      apiClient.patch<Payment>(`/api/payments/${id}`, payment),
+    getAll: async () => ((await apiClient.get<Payment[]>('/api/payments/')).map(flattenPaymentUnit)),
+    getByProject: async (projectId: number) =>
+      ((await apiClient.get<Payment[]>(`/api/payments/${buildQuery({ projectId })}`)).map(flattenPaymentUnit)),
+    create: async (payment: Payment) => flattenPaymentUnit(await apiClient.post<Payment>('/api/payments/', payment)),
+    update: async (id: number, payment: Partial<Payment>) =>
+      flattenPaymentUnit(await apiClient.patch<Payment>(`/api/payments/${id}`, payment)),
     delete: (id: number) => apiClient.del<{ success: boolean }>(`/api/payments/${id}`),
     bulkDelete: (ids: number[]) =>
       apiClient.post<{ success: boolean }>('/api/payments/bulk-delete', { ids }),
@@ -396,7 +461,7 @@ const cloud = {
   },
 
   reports: {
-    getFinancialSummary: (projectId?: number, filters?: FinancialReportFilters) => {
+    getFinancialSummary: async (projectId?: number, filters?: FinancialReportFilters): Promise<FinancialReportSummary> => {
       const params: Record<string, unknown> = {}
       if (projectId) params.projectId = projectId
       if (filters?.searchText) params.searchText = filters.searchText
@@ -406,7 +471,56 @@ const cloud = {
         if (filters.outstandingRange[0] != null) params.outstandingMin = filters.outstandingRange[0]
         if (filters.outstandingRange[1] != null) params.outstandingMax = filters.outstandingRange[1]
       }
-      return apiClient.get<FinancialReportSummary>(`/api/reports/financial${buildQuery(params)}`)
+      const raw = await apiClient.get<Record<string, unknown>>(`/api/reports/financial${buildQuery(params)}`)
+      // httpFetch normalizes keys camelCase→snake_case, so the raw payload arrives
+      // as { rows, years, stats:{total_billed,...}, yearly_totals:[{financial_year,...}] }.
+      // Shape it into the UI contract (mirroring the desktop adapter):
+      // rows carry nested `row[year] = {billed,paid,balance}` pivots plus `outstanding`
+      // and `unit_status`; stats/yearlyTotals keep their camelCase field names.
+      const years = (raw.years ?? []) as string[]
+      const rawRows = (raw.rows ?? []) as Array<Record<string, unknown>>
+      const rawStats = (raw.stats ?? {}) as Record<string, unknown>
+      const rawTotals = (raw.yearly_totals ?? raw.yearlyTotals ?? []) as Array<Record<string, unknown>>
+
+      const rows = rawRows.map((r) => {
+        const out: Record<string, unknown> = { ...r }
+        out.unit_status = r.unit_status ?? r.status
+        out.outstanding = r.outstanding ?? r.total_outstanding
+        for (const fy of years) {
+          out[fy] = {
+            billed: Number(r[`${fy}_billed`] ?? 0),
+            paid: Number(r[`${fy}_paid`] ?? 0),
+            balance: Number(r[`${fy}_balance`] ?? 0),
+          }
+        }
+        return out
+      })
+
+      const yearlyTotals = years.map((fy) => {
+        const t = rawTotals.find((x) => x.financial_year === fy || x.financialYear === fy || x.year === fy) as
+          | Record<string, unknown>
+          | undefined
+        const billed = Number(t?.total_billed ?? t?.totalBilled ?? t?.billed ?? 0)
+        const paid = Number(t?.total_collected ?? t?.totalCollected ?? t?.paid ?? 0)
+        return {
+          year: fy,
+          billed,
+          paid,
+          balance: Number(t?.outstanding ?? t?.balance ?? billed - paid),
+          unitCount: rows.filter((r) => Number(r[`${fy}_billed`] ?? 0) > 0).length,
+        }
+      })
+
+      return {
+        rows,
+        years,
+        stats: {
+          totalBilled: Number(rawStats.total_billed ?? rawStats.totalBilled ?? 0),
+          totalCollected: Number(rawStats.total_collected ?? rawStats.totalCollected ?? 0),
+          outstanding: Number(rawStats.outstanding ?? 0),
+        },
+        yearlyTotals,
+      }
     },
     getAvailableFinancialYears: (projectId?: number) =>
       apiClient.get<string[]>(`/api/reports/financial-years${buildQuery({ projectId })}`),
@@ -443,8 +557,21 @@ const cloud = {
   backup: {
     getConfig: () =>
       Promise.resolve({ enabled: false, intervalDays: 7 }),
-    listBackups: () =>
-      apiClient.get<Array<Record<string, unknown>>>('/api/backups/'),
+    listBackups: async () => {
+      const rows = await apiClient.get<Array<Record<string, unknown>>>('/api/backups/')
+      // Cloud BackupLog rows → BackupListItem shape consumed by the Settings UI.
+      return rows.map((r) => {
+        const fileName = String(r.fileName ?? '')
+        const sizeRaw = r.sizeBytes
+        return {
+          name: fileName.split('/').pop() || fileName,
+          path: String(r.id ?? ''),
+          timestamp: String(r.createdAt ?? ''),
+          size: sizeRaw == null ? 0 : Number(sizeRaw),
+          isVerifiedSnapshot: r.verifiedAt != null && r.status === 'completed',
+        }
+      })
+    },
     getExportDefaultName: () => {
       const d = new Date().toISOString().slice(0, 10)
       return Promise.resolve(`barkat-backup-${d}.json`)
@@ -520,8 +647,8 @@ const cloud = {
       return apiClient.fetchPdf(`/api/letters/detailed-pdf${query}`)
         .then((blob) => downloadPdfBlob(blob, `MaintenanceLetter_${projectId}_${unitId}_${financialYear}.pdf`))
     },
-    getRecalculationContext: (id: number) =>
-      apiClient.get<LetterRecalculationContext>(`/api/letters/${id}/recalculation-context`),
+    getRecalculationContext: async (id: number) =>
+      (snakeToCamelKeys(await apiClient.get<LetterRecalculationContext>(`/api/letters/${id}/recalculation-context`))) as LetterRecalculationContext,
     recalculateFromCurrentRate: (id: number) =>
       apiClient.post<MaintenanceLetter>(`/api/letters/${id}/recalculate`, {}),
   },
