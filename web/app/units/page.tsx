@@ -19,7 +19,6 @@ import {
   Row,
   Col
 } from 'antd'
-import type { DividerProps } from 'antd'
 import {
   FileTextOutlined,
   WalletOutlined,
@@ -66,6 +65,8 @@ const UnitsPageContent: React.FC = () => {
   const [importMode, setImportMode] = useState<ImportMode | null>(null)
 
   const [form] = Form.useForm()
+  // antd v6: static Modal functions cannot consume the dynamic theme — hook-based modal matches projects/page.tsx.
+  const [modal, modalContextHolder] = Modal.useModal()
 
   // Memoized filter status for performance
   const hasActiveFilters = useMemo(() => {
@@ -261,7 +262,7 @@ const UnitsPageContent: React.FC = () => {
   }
 
   const handleDelete = async (id: number): Promise<void> => {
-    Modal.confirm({
+    modal.confirm({
       title: 'Delete unit?',
       content: 'This cannot be undone.',
       okText: 'Delete',
@@ -283,7 +284,7 @@ const UnitsPageContent: React.FC = () => {
   }
 
   const handleBulkDelete = async (): Promise<void> => {
-    Modal.confirm({
+    modal.confirm({
       title: `Delete ${selectedRowKeys.length} units?`,
       content:
         'This cannot be undone. Linked maintenance letters, payments, and receipts will also be deleted.',
@@ -501,6 +502,7 @@ const UnitsPageContent: React.FC = () => {
 
   return (
     <div className="page-screen">
+      {modalContextHolder}
       {/* Enhanced header with selection feedback */}
       <div className="page-hero">
         <div
@@ -696,7 +698,7 @@ const UnitsPageContent: React.FC = () => {
         >
           {/* ── Project & Identity ── */}
           <div id="unit-info-section">
-            <Divider orientation={'left' as DividerProps['orientation']} plain style={{ marginTop: 0 }}>
+            <Divider titlePlacement={'left'} plain style={{ marginTop: 0 }}>
               Unit Information
             </Divider>
             <Text type="secondary" className="page-helper-text">
@@ -776,7 +778,7 @@ const UnitsPageContent: React.FC = () => {
 
           {/* ── Owner Details ── */}
           <div id="owner-details-section">
-            <Divider orientation={'left' as DividerProps['orientation']} plain>
+            <Divider titlePlacement={'left'} plain>
               Owner Details
             </Divider>
             <Row gutter={[16, 8]}>
@@ -805,7 +807,7 @@ const UnitsPageContent: React.FC = () => {
 
           {/* ── Address Details ── */}
           <div id="address-section">
-            <Divider orientation={'left' as DividerProps['orientation']} plain>
+            <Divider titlePlacement={'left'} plain>
               Address Details
             </Divider>
             <Row gutter={[16, 8]}>

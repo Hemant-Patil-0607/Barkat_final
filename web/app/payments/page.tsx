@@ -16,7 +16,6 @@ import {
   Typography,
   Divider,
   Card,
-  DividerProps,
   Progress,
   Alert,
   Row,
@@ -115,6 +114,8 @@ const PaymentsPage: React.FC = () => {
   const [searchText, setSearchText] = useState('')
   const [form] = Form.useForm()
   const [bulkForm] = Form.useForm()
+  // antd v6: static Modal functions cannot consume the dynamic theme — hook-based modal matches projects/page.tsx.
+  const [modal, modalContextHolder] = Modal.useModal()
   const formProjectId = Form.useWatch('project_id', form)
   const formUnitId = Form.useWatch('unit_id', form)
   const formLetterId = Form.useWatch('letter_id', form)
@@ -796,7 +797,7 @@ const PaymentsPage: React.FC = () => {
       const selectedLetter = letters.find((l) => l.id === values.letter_id)
       const selectedLetterBalance = getLetterBalanceDue(selectedLetter)
       if (selectedLetter && values.payment_amount > selectedLetterBalance) {
-        Modal.confirm({
+        modal.confirm({
           title: 'Payment exceeds balance due',
           content: `This payment (Rs. ${values.payment_amount.toLocaleString()}) is higher than the remaining balance (Rs. ${selectedLetterBalance.toLocaleString()}). Continue anyway?`,
           okText: 'Continue',
@@ -836,7 +837,7 @@ const PaymentsPage: React.FC = () => {
   }
 
   const handleDelete = async (id: number): Promise<void> => {
-    Modal.confirm({
+    modal.confirm({
       title: 'Delete payment?',
       content: 'This cannot be undone.',
       okText: 'Delete',
@@ -856,7 +857,7 @@ const PaymentsPage: React.FC = () => {
   }
 
   const handleBulkDelete = async (): Promise<void> => {
-    Modal.confirm({
+    modal.confirm({
       title: `Delete ${selectedRowKeys.length} payments?`,
       content: 'This cannot be undone.',
       okText: 'Delete',
@@ -1054,7 +1055,7 @@ const PaymentsPage: React.FC = () => {
 
   const handleCancelBatchGeneration = (): void => {
     if (receiptTaskId && receiptProgress && receiptProgress.current < receiptProgress.total) {
-      Modal.confirm({
+      modal.confirm({
         title: 'Stop receipt generation?',
         content: `${receiptProgress.current} of ${receiptProgress.total} receipts are already saved. Stop the rest?`,
         okText: 'Stop',
@@ -1282,7 +1283,7 @@ const PaymentsPage: React.FC = () => {
       return
     }
 
-    Modal.confirm({
+    modal.confirm({
       title: `Generate receipts for ${filteredPaymentIds.length} visible payments?`,
       content: 'This uses the current filters. Select rows below if you want a smaller set.',
       okText: `Generate ${filteredPaymentIds.length} Receipts`,
@@ -1306,6 +1307,7 @@ const PaymentsPage: React.FC = () => {
 
   return (
     <div className="page-screen">
+      {modalContextHolder}
       {projects.length === 0 && !loading && (
         <Alert
           type="info"
@@ -1557,7 +1559,7 @@ const PaymentsPage: React.FC = () => {
             <Input type="hidden" />
           </Form.Item>
 
-          <Divider orientation={'left' as DividerProps['orientation']} plain style={{ marginTop: 0 }}>
+          <Divider titlePlacement={'left'} plain style={{ marginTop: 0 }}>
             Unit Details
           </Divider>
           <Row gutter={[16, 8]}>
@@ -1654,7 +1656,7 @@ const PaymentsPage: React.FC = () => {
 
               return (
                 <>
-                  <Divider orientation={'left' as DividerProps['orientation']} plain>
+                  <Divider titlePlacement={'left'} plain>
                     Maintenance Letter
                   </Divider>
                   <Alert
@@ -1778,7 +1780,7 @@ const PaymentsPage: React.FC = () => {
             }}
           </Form.Item>
 
-          <Divider orientation={'left' as DividerProps['orientation']} plain>
+          <Divider titlePlacement={'left'} plain>
             Payment Details
           </Divider>
           <Row gutter={[16, 8]}>

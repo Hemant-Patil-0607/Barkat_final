@@ -772,7 +772,7 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
           style={{ marginBottom: 12 }}
         />
         <Card size="small" style={{ marginBottom: 16 }}>
-          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             <div>
               <Title level={5} style={{ margin: 0 }}>
                 Rates

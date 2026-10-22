@@ -217,7 +217,7 @@ const ImportWorkflowModal: React.FC<ImportWorkflowModalProps> = ({
       )}
 
       {step === 0 && (
-        <Space direction="vertical" size={16} style={{ width: '100%' }}>
+        <Space orientation="vertical" size={16} style={{ width: '100%' }}>
           <div>
             <Text strong>Project</Text>
             <Select
@@ -264,7 +264,7 @@ const ImportWorkflowModal: React.FC<ImportWorkflowModalProps> = ({
             <p className="ant-upload-hint">.xlsx, .xls or .csv · up to 10 MB</p>
           </Upload.Dragger>
 
-          {fileError && <Alert type="warning" showIcon message={fileError} />}
+          {fileError && <Alert type="warning" showIcon title={fileError} />}
 
           <Alert
             type="info"
@@ -276,7 +276,7 @@ const ImportWorkflowModal: React.FC<ImportWorkflowModalProps> = ({
       )}
 
       {step === 1 && preview && (
-        <Space direction="vertical" size={16} style={{ width: '100%' }}>
+        <Space orientation="vertical" size={16} style={{ width: '100%' }}>
           <Space wrap>
             <Tag color="blue">{preview.total_rows} rows read</Tag>
             <Tag color="green">{preview.valid_rows} valid</Tag>
@@ -338,7 +338,7 @@ const ImportWorkflowModal: React.FC<ImportWorkflowModalProps> = ({
       )}
 
       {step === 2 && preview && (
-        <Space direction="vertical" size={16} style={{ width: '100%' }}>
+        <Space orientation="vertical" size={16} style={{ width: '100%' }}>
           <Alert
             type="warning"
             showIcon
@@ -361,7 +361,7 @@ const ImportWorkflowModal: React.FC<ImportWorkflowModalProps> = ({
       )}
 
       {step === 3 && result && (
-        <Space direction="vertical" size={20} style={{ width: '100%', textAlign: 'center', padding: '24px 0' }}>
+        <Space orientation="vertical" size={20} style={{ width: '100%', textAlign: 'center', padding: '24px 0' }}>
           <CheckCircleOutlined style={{ fontSize: 48, color: '#52c41a' }} />
           <Title level={4} style={{ margin: 0 }}>
             Import complete

@@ -20,7 +20,7 @@ function ResetPasswordContent() {
     return (
       <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, #0d1f1a 0%, #1a3d2e 100%)', padding: 24 }}>
         <Card style={{ width: 420, borderRadius: 20 }}>
-          <Space direction="vertical" size={16} style={{ width: '100%', textAlign: 'center' }}>
+          <Space orientation="vertical" size={16} style={{ width: '100%', textAlign: 'center' }}>
             <Title level={3} style={{ margin: 0, color: '#2D7A5E' }}>Barkat</Title>
             <Text type="secondary">Password reset is only available in cloud mode.</Text>
             <Button type="primary" block onClick={() => router.replace('/login')}>
@@ -62,12 +62,12 @@ function ResetPasswordContent() {
         </div>
 
         {error && (
-          <Alert type="error" message={error} showIcon closable onClose={() => setError(null)} style={{ marginBottom: 16 }} />
+          <Alert type="error" title={error} showIcon closable onClose={() => setError(null)} style={{ marginBottom: 16 }} />
         )}
 
         {success ? (
-          <Space direction="vertical" size={16} style={{ width: '100%', textAlign: 'center' }}>
-            <Alert type="success" message="Password reset successfully" showIcon />
+          <Space orientation="vertical" size={16} style={{ width: '100%', textAlign: 'center' }}>
+            <Alert type="success" title="Password reset successfully" showIcon />
             <Button type="primary" block onClick={() => router.replace('/login')} style={{ background: '#2D7A5E', borderColor: '#2D7A5E', borderRadius: 12, height: 44 }}>
               Sign In with New Password
             </Button>

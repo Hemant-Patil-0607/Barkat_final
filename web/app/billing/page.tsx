@@ -139,6 +139,8 @@ const BillingPageContent: React.FC = () => {
   const [addOnsModalLoading, setAddOnsModalLoading] = useState(false)
   const [currentLetter, setCurrentLetter] = useState<MaintenanceLetter | null>(null)
   const [form] = Form.useForm()
+  // antd v6: static Modal functions cannot consume the dynamic theme — hook-based modal matches projects/page.tsx.
+  const [modal, modalContextHolder] = Modal.useModal()
   const router = useRouter()
   const searchParams = useSearchParams()
   const [passedUnitIds, setPassedUnitIds] = useState<number[]>([])
@@ -700,7 +702,7 @@ const BillingPageContent: React.FC = () => {
     (summary: ProjectSetupSummary, projectId: number): void => {
       const action = getProjectSetupAction(summary, projectId)
 
-      Modal.confirm({
+      modal.confirm({
         title: 'Project setup required',
         content: (
           <div>
@@ -986,7 +988,7 @@ const BillingPageContent: React.FC = () => {
           errorMessage.includes('No maintenance rate found for this Project and Financial Year')
         ) {
           const projectId = (form.getFieldValue('project_id') as number | undefined) ?? batchProjectId ?? currentLetter?.project_id
-          Modal.confirm({
+          modal.confirm({
             title: 'Maintenance rate required',
             content: 'Add a maintenance rate for this project and financial year before generating letters.',
             okText: 'Open Rates',
@@ -1129,7 +1131,7 @@ const BillingPageContent: React.FC = () => {
       const context = await lettersApi.getRecalculationContext(record.id)
 
       if (!context.canRecalculate) {
-        Modal.warning({
+        modal.warning({
           title: 'Recalculation blocked',
           content: (
             <div style={{ display: 'grid', gap: 8 }}>
@@ -1150,7 +1152,7 @@ const BillingPageContent: React.FC = () => {
           ? `Rs. ${formatRateValue(context.currentRatePerSqft)}`
           : 'Not configured'
 
-      Modal.confirm({
+      modal.confirm({
         title: 'Recalculate Letter From Current Rate',
         content: (
           <div style={{ display: 'grid', gap: 8 }}>
@@ -1356,7 +1358,7 @@ const BillingPageContent: React.FC = () => {
       return
     }
 
-    Modal.confirm({
+    modal.confirm({
       title: `Generate PDFs for ${filteredLetterIds.length} visible letters?`,
       content: 'This uses the current filters. Select rows below if you want a smaller set.',
       okText: `Generate ${filteredLetterIds.length} PDFs`,
@@ -1367,7 +1369,7 @@ const BillingPageContent: React.FC = () => {
 
   const handleCancelBatchPdfGeneration = (): void => {
     if (batchPdfTaskId && pdfProgress && pdfProgress.current < pdfProgress.total) {
-      Modal.confirm({
+      modal.confirm({
         title: 'Stop PDF generation?',
         content: `${pdfProgress.current} of ${pdfProgress.total} letters are already done. Stop the rest?`,
         okText: 'Stop',
@@ -1388,7 +1390,7 @@ const BillingPageContent: React.FC = () => {
   }
 
   const handleDelete = async (id: number): Promise<void> => {
-    Modal.confirm({
+    modal.confirm({
       title: 'Delete maintenance letter?',
       content: 'This cannot be undone.',
       okText: 'Delete',
@@ -1403,7 +1405,7 @@ const BillingPageContent: React.FC = () => {
   }
 
   const handleBulkDelete = async (): Promise<void> => {
-    Modal.confirm({
+    modal.confirm({
       title: `Delete ${selectedRowKeys.length} maintenance letters?`,
       content: 'This cannot be undone.',
       okText: 'Delete',
@@ -1884,6 +1886,7 @@ const BillingPageContent: React.FC = () => {
 
   return (
     <div className="page-screen">
+      {modalContextHolder}
       {projects.length === 0 && !loading && (
         <Alert
           type="info"
@@ -2060,7 +2063,7 @@ const BillingPageContent: React.FC = () => {
             <Progress
               percent={Math.round((pdfProgress.current / pdfProgress.total) * 100)}
               status={pdfProgress.current === pdfProgress.total ? 'success' : 'active'}
-              strokeWidth={8}
+              size={8}
               className="progress-status-bar"
               format={(percent) => <span style={{ fontWeight: 600 }}>{percent}%</span>}
             />

@@ -63,6 +63,8 @@ const Settings: React.FC = () => {
   const [verifyResult, setVerifyResult] = useState<{ verified: boolean; id: string } | null>(null)
   const [changingPassword, setChangingPassword] = useState(false)
   const [passwordForm] = Form.useForm()
+  // antd v6: static Modal functions cannot consume the dynamic theme — hook-based modal matches projects/page.tsx.
+  const [modal, modalContextHolder] = Modal.useModal()
   const latestBackup = backups[0]
   const verifiedBackupCount = backups.filter((backup) => backup.isVerifiedSnapshot).length
 
@@ -142,7 +144,7 @@ const Settings: React.FC = () => {
         return
       }
       const total = Object.values(preview.counts || {}).reduce((s, n) => s + Number(n || 0), 0)
-      Modal.confirm({
+      modal.confirm({
         title: 'Restore this backup?',
         content: `The backup contains ${total} record(s). Restoring replaces the current cloud dataset (a safety backup is taken first). This cannot be undone.${preview.warnings && preview.warnings.length > 0 ? ` Warnings: ${preview.warnings.join('; ')}` : ''}`,
         okText: 'Restore',
@@ -202,7 +204,7 @@ const Settings: React.FC = () => {
 
   const handleDatabaseRepair = async (): Promise<void> => {
     // CHG3-011: destructive cleanup runs only after explicit confirmation.
-    Modal.confirm({
+    modal.confirm({
       title: 'Check & repair the database?',
       content: 'The check is read-only. Repair removes orphaned rows that reference deleted records. A safety backup is taken first. Continue?',
       okText: 'Check & Repair',
@@ -253,6 +255,7 @@ const Settings: React.FC = () => {
 
   return (
     <div className="page-screen" style={{ maxWidth: 1100 }}>
+      {modalContextHolder}
       <div className="page-hero">
         <div className="responsive-page-header">
           <div>

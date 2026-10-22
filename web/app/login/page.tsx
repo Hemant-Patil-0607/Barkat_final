@@ -57,7 +57,7 @@ export default function LoginPage() {
     return (
       <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, #0d1f1a 0%, #1a3d2e 100%)', padding: 24 }}>
         <Card style={{ width: 420, borderRadius: 20 }}>
-          <Space direction="vertical" size={16} style={{ width: '100%', textAlign: 'center' }}>
+          <Space orientation="vertical" size={16} style={{ width: '100%', textAlign: 'center' }}>
             <Title level={3} style={{ margin: 0, color: '#2D7A5E' }}>Barkat</Title>
             <Alert
               type="error"
@@ -84,7 +84,7 @@ export default function LoginPage() {
         </div>
 
         {error && (
-          <Alert type="error" message={error} showIcon closable onClose={() => setError(null)} style={{ marginBottom: 16 }} />
+          <Alert type="error" title={error} showIcon closable onClose={() => setError(null)} style={{ marginBottom: 16 }} />
         )}
 
         {view === 'login' ? (
