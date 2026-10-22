@@ -241,44 +241,60 @@ export async function createBatchLetters(params: {
   unitIds?: number[]
   addOns?: { addon_name: string; addon_amount: number }[]
 }, actorProjectIds?: number[] | null) {
-  if (actorProjectIds && !actorProjectIds.includes(params.projectId)) throw new AppError(403, 'Access denied', 'FORBIDDEN')
+  // QAB-2: accept the snake_case REST body (same convention as
+  // addLetterAddOn) and validate every dependent reference BEFORE constructing
+  // Prisma queries. Previously an unavailable projectId (snake_case body) was
+  // passed straight into prisma.project.findUnique as `id: undefined` →
+  // PrismaClientValidationError → 500.
+  const projectId = Number((params as { project_id?: unknown }).project_id ?? params.projectId)
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    throw new AppError(400, 'project_id is required', 'VALIDATION_ERROR')
+  }
+  const financialYear = String((params as { financial_year?: unknown }).financial_year ?? params.financialYear ?? '').trim()
+  if (!financialYear) throw new AppError(400, 'financial_year is required', 'VALIDATION_ERROR')
 
-  const project = await prisma.project.findUnique({ where: { id: params.projectId } })
+  if (actorProjectIds && !actorProjectIds.includes(projectId)) throw new AppError(403, 'Access denied', 'FORBIDDEN')
+
+  const project = await prisma.project.findUnique({ where: { id: projectId } })
   if (!project) throw new AppError(404, 'Project not found', 'NOT_FOUND')
+
+  if (params.unitIds?.some((i) => !Number.isInteger(i))) {
+    throw new AppError(400, 'unitIds must be integers', 'VALIDATION_ERROR')
+  }
 
   let targetUnitIds = params.unitIds
   if (!targetUnitIds?.length) {
-    const units = await prisma.unit.findMany({ where: { projectId: params.projectId }, select: { id: true } })
+    const units = await prisma.unit.findMany({ where: { projectId }, select: { id: true } })
     targetUnitIds = units.map((u) => u.id)
   }
 
   const results: { created: number; skipped: number; ids: number[] } = { created: 0, skipped: 0, ids: [] }
 
   for (const unitId of targetUnitIds) {
-    const existing = await prisma.maintenanceLetter.findUnique({ where: { unitId_financialYear: { unitId, financialYear: params.financialYear } } })
+    const existing = await prisma.maintenanceLetter.findUnique({ where: { unitId_financialYear: { unitId, financialYear } } })
     if (existing) { results.skipped++; continue }
 
     const unit = await prisma.unit.findUnique({ where: { id: unitId } })
     if (!unit) { results.skipped++; continue }
 
-    const rate = await getRateConfig(params.projectId, params.financialYear, unit.unitType)
+    const rate = await getRateConfig(projectId, financialYear, unit.unitType)
     if (!rate) { results.skipped++; continue }
 
     const baseAmount = normalizeMoney(Number(unit.areaSqft) * Number(rate.ratePerSqft))
     const gstAmount = Number(rate.gstPercent) > 0 ? normalizeMoney(baseAmount * (Number(rate.gstPercent) / 100)) : 0
-    const arrears = await getArrearsWithPenalty(params.projectId, unitId, params.financialYear, unit.unitType)
+    const arrears = await getArrearsWithPenalty(projectId, unitId, financialYear, unit.unitType)
     const discount = await getDiscountSnapshot(rate.id, baseAmount, params.dueDate)
     const manualAddOnsTotal = (params.addOns ?? []).reduce((s, a) => s + normalizeMoney(a.addon_amount), 0)
     const finalAmount = normalizeMoney(baseAmount + gstAmount + manualAddOnsTotal + arrears - discount.amount)
 
     // Resolve bank snapshot
-    const bankSnapshot = await resolveBankSnapshot(params.projectId, unit.sectorCode, project)
+    const bankSnapshot = await resolveBankSnapshot(projectId, unit.sectorCode, project)
 
     const letter = await prisma.maintenanceLetter.create({
       data: {
-        projectId: params.projectId,
+        projectId,
         unitId,
-        financialYear: params.financialYear,
+        financialYear,
         baseAmount: baseAmount as never,
         arrears: arrears as never,
         snapshotRatePerSqft: Number(rate.ratePerSqft) as never,

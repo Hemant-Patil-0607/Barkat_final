@@ -17,7 +17,6 @@ import {
   Tooltip,
   Typography,
   Tabs,
-  List,
   Alert,
   Row,
   Col,
@@ -1740,9 +1739,10 @@ function ProjectsPageContent() {
               }
             />
 
-            <List
-              dataSource={standardWorkbookPreview.projects}
-              renderItem={(projectPreview) => {
+            {/* QAB-7: antd `List` is deprecated — plain rows replicate the
+                small-list look (12px rows, split borders) without the warning. */}
+            <div>
+              {standardWorkbookPreview.projects.map((projectPreview, idx) => {
                 const importAction = existingProjectNameSet.has(
                   projectPreview.project.name.trim().toLowerCase()
                 )
@@ -1750,7 +1750,16 @@ function ProjectsPageContent() {
                   : 'Create New'
 
                 return (
-                  <List.Item>
+                  <div
+                    key={idx}
+                    style={{
+                      padding: '12px 0',
+                      borderBottom:
+                        idx < standardWorkbookPreview.projects.length - 1
+                          ? '1px solid #f0f0f0'
+                          : 'none',
+                    }}
+                  >
                     <Card
                       size="small"
                       title={projectPreview.project.name}
@@ -1806,10 +1815,10 @@ function ProjectsPageContent() {
                         ))}
                       </div>
                     </Card>
-                  </List.Item>
+                  </div>
                 )
-              }}
-            />
+              })}
+            </div>
           </Space>
         )}
       </Modal>
@@ -1828,36 +1837,39 @@ function ProjectsPageContent() {
         className="mobile-fullscreen-modal"
       >
         <div style={{ maxHeight: '400px', overflow: 'auto' }}>
-          <List
-            dataSource={importResults}
-            renderItem={(result, index) => (
-              <List.Item>
-                <List.Item.Meta
-                  title={`${index + 1}. ${result.project_code || 'PRJ'} - ${result.project_name}`}
-                  description={
-                    <div>
-                      <div>
-                        Action:{' '}
-                        {result.created ? 'Created new project' : 'Updated existing project'}
-                      </div>
-                      <div>Units imported: {result.imported_units}</div>
-                      <div>Maintenance records: {result.imported_letters}</div>
-                      {(result.imported_rates || 0) > 0 && (
-                        <div>Rates imported: {result.imported_rates}</div>
-                      )}
-                      {(result.imported_payments || 0) > 0 && (
-                        <div>Payments imported: {result.imported_payments}</div>
-                      )}
-                      <div>
-                        Sector payment config:{' '}
-                        {result.sector_configs_merged ? 'Merged from workbook' : 'No change'}
-                      </div>
-                    </div>
-                  }
-                />
-              </List.Item>
-            )}
-          />
+          {/* QAB-7: antd `List` is deprecated — plain rows replicate the
+              title/description list without the warning. */}
+          {importResults.map((result, index) => (
+            <div
+              key={index}
+              style={{
+                padding: '12px 0',
+                borderBottom: index < importResults.length - 1 ? '1px solid #f0f0f0' : 'none',
+              }}
+            >
+              <div style={{ fontWeight: 600 }}>
+                {`${index + 1}. ${result.project_code || 'PRJ'} - ${result.project_name}`}
+              </div>
+              <div>
+                <div>
+                  Action:{' '}
+                  {result.created ? 'Created new project' : 'Updated existing project'}
+                </div>
+                <div>Units imported: {result.imported_units}</div>
+                <div>Maintenance records: {result.imported_letters}</div>
+                {(result.imported_rates || 0) > 0 && (
+                  <div>Rates imported: {result.imported_rates}</div>
+                )}
+                {(result.imported_payments || 0) > 0 && (
+                  <div>Payments imported: {result.imported_payments}</div>
+                )}
+                <div>
+                  Sector payment config:{' '}
+                  {result.sector_configs_merged ? 'Merged from workbook' : 'No change'}
+                </div>
+              </div>
+            </div>
+          ))}
         </div>
       </Modal>
 

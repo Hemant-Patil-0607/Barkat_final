@@ -20,7 +20,6 @@ import {
   InputNumber,
   Alert,
   Progress,
-  List,
   Spin,
   Row,
   Col
@@ -2091,38 +2090,35 @@ const BillingPageContent: React.FC = () => {
 
             {pdfProgress.completed.length > 0 && (
               <div className="progress-status-list">
-                <List
-                  size="small"
-                  dataSource={pdfProgress.completed}
-                  renderItem={(item) => (
-                    <List.Item
-                      style={{
-                        background: item.success ? '#f6ffed' : '#fff2f0',
-                        borderBottom: '1px solid #f0f0f0'
-                      }}
-                    >
-                      <List.Item.Meta
-                        avatar={
-                          item.success ? (
-                            <CheckCircleOutlined style={{ color: '#52c41a', fontSize: 16 }} />
-                          ) : (
-                            <CloseCircleOutlined style={{ color: '#ff4d4f', fontSize: 16 }} />
-                          )
-                        }
-                        title={
-                          <span style={{ fontWeight: 600 }}>
-                            Unit {item.unit_number} - {item.owner_name}
-                          </span>
-                        }
-                        description={
-                          <span style={{ fontSize: '12px', color: item.success ? '#389e0d' : '#cf1322' }}>
-                            {item.success ? 'Generated successfully' : 'Failed to generate'}
-                          </span>
-                        }
-                      />
-                    </List.Item>
+              {/* QAB-7: antd `List` is deprecated — plain rows replicate the
+                  status list (avatar + title/description) without the warning. */}
+              {pdfProgress.completed.map((item, idx) => (
+                <div
+                  key={`${item.unit_number}-${idx}`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 12,
+                    padding: '12px 8px',
+                    background: item.success ? '#f6ffed' : '#fff2f0',
+                    borderBottom: '1px solid #f0f0f0',
+                  }}
+                >
+                  {item.success ? (
+                    <CheckCircleOutlined style={{ color: '#52c41a', fontSize: 16, marginTop: 3 }} />
+                  ) : (
+                    <CloseCircleOutlined style={{ color: '#ff4d4f', fontSize: 16, marginTop: 3 }} />
                   )}
-                />
+                  <div>
+                    <div style={{ fontWeight: 600 }}>
+                      Unit {item.unit_number} - {item.owner_name}
+                    </div>
+                    <div style={{ fontSize: '12px', color: item.success ? '#389e0d' : '#cf1322' }}>
+                      {item.success ? 'Generated successfully' : 'Failed to generate'}
+                    </div>
+                  </div>
+                </div>
+              ))}
               </div>
             )}
           </div>

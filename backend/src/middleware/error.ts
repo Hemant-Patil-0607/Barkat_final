@@ -25,6 +25,18 @@ export function errorHandler(err: Error, _req: Request, res: Response, _next: Ne
     return
   }
 
+  // Malformed client body (body-parser JSON SyntaxError, QAB-1): a client
+  // input error must be a clean 400 — never an unhandled 500. Sanitized, no
+  // parse internals or stack exposure. Accepts both the express-4
+  // `type: 'entity.parse.failed'` shape and the body-parser SyntaxError shape
+  // (status 400 + attached body content).
+  const bodyParserError = err as { type?: string; status?: number; body?: unknown }
+  if (bodyParserError.type === 'entity.parse.failed' ||
+      (err instanceof SyntaxError && bodyParserError.status === 400 && bodyParserError.body !== undefined)) {
+    res.status(400).json({ error: 'Malformed request body', code: 'INVALID_JSON' })
+    return
+  }
+
   // Prisma known errors
   if (err && typeof err === 'object' && 'code' in err) {
     const prismaCode = (err as { code: string }).code

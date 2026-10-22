@@ -49,7 +49,20 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
       throw new AppError(401, 'Missing or invalid authorization header', 'UNAUTHORIZED')
     }
     const token = header.slice(7)
-    const payload = verifyToken(token)
+    // QAB-3: ANY failure raised while parsing/verifying the token is a client
+    // authentication failure and must return 401 — jsonwebtoken (9.x) leaks a
+    // bare SyntaxError ("Unexpected end of JSON input") for tokens whose
+    // payload segment decodes to invalid JSON, which the previous catch
+    // (JsonWebTokenError/TokenExpiredError only) did not cover and the request
+    // then surfaced as a 500. AUTH_SECRET misconfiguration intentionally
+    // remains a server error (500), not a masqueraded 401.
+    let payload: jwt.JwtPayload
+    try {
+      payload = verifyToken(token)
+    } catch (tokenErr) {
+      if (tokenErr instanceof Error && tokenErr.message === 'AUTH_SECRET not configured') return next(tokenErr)
+      return next(new AppError(401, 'Invalid or expired token', 'UNAUTHORIZED'))
+    }
 
     if (payload.type !== 'access') {
       throw new AppError(401, 'Invalid token type', 'UNAUTHORIZED')

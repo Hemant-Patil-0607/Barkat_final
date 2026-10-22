@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react'
 import { apiBridge } from '@/services/apiBridge'
 import { apiClient, isCloudMode } from '@/services/apiClient'
 import { useAuth } from '@/contexts/AuthContext'
-import { Card, Button, Typography, Space, Divider, Alert, Modal, List, Tag, Form, Input } from 'antd'
+import { Card, Button, Typography, Space, Divider, Alert, Modal, Tag, Form, Input } from 'antd'
 import { DownloadOutlined, UploadOutlined, ToolOutlined, DatabaseOutlined, LockOutlined, CheckCircleOutlined } from '@ant-design/icons'
 import { appMessage as message } from '@/utils/appMessage'
 import { BackupExportResult, BackupRestoreResult } from '@/types'
@@ -432,15 +432,22 @@ const Settings: React.FC = () => {
                     The newest three backups.
                   </Text>
                 </div>
-                <List
-                  size="small"
-                  style={{ marginTop: 8 }}
-                  dataSource={backups.slice(0, 3)}
-                  renderItem={(item) => {
+                {/* QAB-7: antd `List` is deprecated (removed in next major) —
+                    plain rows replicate the small-list look (8px rows, split
+                    borders) without the warning. */}
+                <div style={{ marginTop: 8 }}>
+                  {backups.slice(0, 3).map((item, idx, arr) => {
                     const backupId = String((item as unknown as { id?: string | number }).id ?? item.path)
                     const isVerifying = verifyingBackupId === backupId
                     return (
-                      <List.Item>
+                      <div
+                        key={backupId}
+                        className="ant-list-item"
+                        style={{
+                          padding: '8px 0',
+                          borderBottom: idx < arr.length - 1 ? '1px solid #f0f0f0' : 'none',
+                        }}
+                      >
                         <Space style={{ width: '100%', justifyContent: 'space-between' }}>
                           <span>{new Date(item.timestamp).toLocaleString()}</span>
                           <Space>
@@ -458,10 +465,10 @@ const Settings: React.FC = () => {
                             </Button>
                           </Space>
                         </Space>
-                      </List.Item>
+                      </div>
                     )
-                  }}
-                />
+                  })}
+                </div>
               </div>
             )}
           </Space>
@@ -494,19 +501,22 @@ const Settings: React.FC = () => {
 
             <Title level={5}>Foreign Key Violations</Title>
             {repairResults.violations && repairResults.violations.length > 0 ? (
-              <List
-                size="small"
-                bordered
-                dataSource={repairResults.violations}
-                renderItem={(item) => (
-                  <List.Item>
+              <div style={{ border: '1px solid #f0f0f0', borderRadius: 6 }}>
+                {repairResults.violations.map((item, idx, arr) => (
+                  <div
+                    key={`${item.table}-${item.rowid}-${idx}`}
+                    style={{
+                      padding: '8px 12px',
+                      borderBottom: idx < arr.length - 1 ? '1px solid #f0f0f0' : 'none',
+                    }}
+                  >
                     <Text type="danger">
                       Violation in table <b>{item.table}</b> at row <b>{item.rowid}</b>: Missing
                       parent in table <b>{item.parent}</b>
                     </Text>
-                  </List.Item>
-                )}
-              />
+                  </div>
+                ))}
+              </div>
             ) : (
               <Text type="success">No violations found.</Text>
             )}
