@@ -47,6 +47,7 @@ import FilterPanel, {
 } from '@/components/FilterPanel'
 import { useWorkingFinancialYear } from '@/contexts/WorkingFinancialYearContext'
 import { useWorkingProject } from '@/contexts/WorkingProjectContext'
+import { useAuth } from '@/contexts/AuthContext'
 
 const { Title, Text } = Typography
 const { Option } = Select
@@ -82,6 +83,12 @@ interface BulkPaymentSharedValues {
 const PaymentsPage: React.FC = () => {
   const { workingFY } = useWorkingFinancialYear()
   const { workingProjectId } = useWorkingProject()
+  // PRA-UI (polish audit): payment mutations need `payments:write` on the
+  // backend (deletes need `payments:delete`); read-only roles must not see
+  // Record/Edit/Delete controls that could only ever return 403.
+  const { hasPermission } = useAuth()
+  const canWritePayments = hasPermission('payments:write')
+  const canDeletePayments = hasPermission('payments:delete')
   const router = useRouter()
   const searchParams = useSearchParams()
   const [payments, setPayments] = useState<Payment[]>([])
@@ -89,6 +96,10 @@ const PaymentsPage: React.FC = () => {
   const [units, setUnits] = useState<Unit[]>([])
   const [letters, setLetters] = useState<MaintenanceLetter[]>([])
   const [loading, setLoading] = useState(false)
+  // PRA-UI (polish audit): handleModalOk never toggled `loading`, so the
+  // Record/Edit payment OK button stayed active during the request and a
+  // double-click created two payments. Owned save state for this modal only.
+  const [savingPayment, setSavingPayment] = useState(false)
   const [pageSize, setPageSize] = useState(10)
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false)
@@ -750,6 +761,7 @@ const PaymentsPage: React.FC = () => {
   }
 
   const handleModalOk = async (): Promise<void> => {
+    setSavingPayment(true)
     try {
       const values = await form.validateFields()
       const selectedUnit = units.find((u) => u.id === values.unit_id)
@@ -818,6 +830,8 @@ const PaymentsPage: React.FC = () => {
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error'
       message.error(`Could not record the payment: ${errorMessage}`)
+    } finally {
+      setSavingPayment(false)
     }
   }
 
@@ -880,10 +894,10 @@ const PaymentsPage: React.FC = () => {
   const handlePrintReceipt = async (id: number): Promise<void> => {
     try {
       setLoading(true)
-      const pdfPath = await apiBridge.payments.generateReceiptPdf(id)
-
-      await apiBridge.shell.showItemInFolder(pdfPath)
-      message.success('Receipt ready')
+      // PRA-W3 (readiness audit): the web app downloads the receipt PDF
+      // directly via the browser — no local folder to reveal.
+      await apiBridge.payments.generateReceiptPdf(id)
+      message.success('Receipt ready — the PDF was downloaded by your browser.')
     } catch (error) {
       console.error('Failed to generate receipt:', error)
       message.error(error instanceof Error ? error.message : 'Could not generate the receipt')
@@ -917,14 +931,9 @@ const PaymentsPage: React.FC = () => {
     setBulkModalStep('config')
   }
 
-  const handleOpenReceiptsFolder = useCallback(async (): Promise<void> => {
-    try {
-      await apiBridge.shell.openOutputFolder('receipts')
-    } catch (error) {
-      console.error('Failed to open receipts folder:', error)
-      message.error('Could not open the receipts folder')
-    }
-  }, [])
+  // PRA-W3 (readiness audit): removed handleOpenReceiptsFolder — opening a
+  // local output folder is not a web-app capability and the action was a
+  // silent no-op.
 
   const runBatchReceiptGeneration = useCallback(
     async (paymentIds: number[]): Promise<{ generated: number; failed: number; files: string[] }> => {
@@ -1010,16 +1019,10 @@ const PaymentsPage: React.FC = () => {
       await fetchData()
 
       if (result.failed === 0 && result.files[0]) {
+        // PRA-W3 (readiness audit): the ZIP is downloaded by the browser as
+        // part of the task — no folder-reveal affordance in the web app.
         message.success(
-          <span>
-            {result.generated} receipt{result.generated !== 1 ? 's' : ''} generated.{' '}
-            <a
-              onClick={() => apiBridge.shell.showItemInFolder(result.files[0])}
-              style={{ color: '#1890ff', cursor: 'pointer' }}
-            >
-              Open folder
-            </a>
-          </span>,
+          `${result.generated} receipt${result.generated !== 1 ? 's' : ''} generated. The ZIP file was downloaded by your browser.`,
           10
         )
       } else if (result.failed === 0) {
@@ -1188,27 +1191,37 @@ const PaymentsPage: React.FC = () => {
           >
             Receipt
           </Button>
-          <span onClick={(e) => e.stopPropagation()}>
-            <ActionMenuButton
-              label="More"
-              ariaLabel={`More actions for payment of unit ${record.unit_number}`}
-              items={[
-                {
-                  key: 'edit',
-                  icon: <EditOutlined />,
-                  label: 'Edit Payment',
-                  onClick: () => record.id && handleEditReceipt(record.id)
-                },
-                {
-                  key: 'delete',
-                  icon: <DeleteOutlined />,
-                  label: 'Delete Payment',
-                  danger: true,
-                  onClick: () => record.id && handleDelete(record.id)
-                }
-              ]}
-            />
-          </span>
+          {(canWritePayments || canDeletePayments) && (
+            <span onClick={(e) => e.stopPropagation()}>
+              <ActionMenuButton
+                label="More"
+                ariaLabel={`More actions for payment of unit ${record.unit_number}`}
+                items={[
+                  ...(canWritePayments
+                    ? [
+                        {
+                          key: 'edit',
+                          icon: <EditOutlined />,
+                          label: 'Edit Payment',
+                          onClick: () => record.id && handleEditReceipt(record.id)
+                        }
+                      ]
+                    : []),
+                  ...(canDeletePayments
+                    ? [
+                        {
+                          key: 'delete',
+                          icon: <DeleteOutlined />,
+                          label: 'Delete Payment',
+                          danger: true,
+                          onClick: () => record.id && handleDelete(record.id)
+                        }
+                      ]
+                    : [])
+                ]}
+              />
+            </span>
+          )}
         </Space>
       )
     }
@@ -1343,16 +1356,10 @@ const PaymentsPage: React.FC = () => {
           </div>
           <Space className="responsive-action-bar">
             <ActionMenuButton
-              label="Receipts Folder"
+              label="Receipts ZIP"
               icon={<FolderOpenOutlined />}
               ariaLabel="Receipts folder actions"
               items={[
-                {
-                  key: 'open-folder',
-                  icon: <FolderOpenOutlined />,
-                  label: 'Open Receipts Folder',
-                  onClick: () => void handleOpenReceiptsFolder()
-                },
                 {
                   key: 'download-zip',
                   icon: <DownloadOutlined />,
@@ -1368,22 +1375,26 @@ const PaymentsPage: React.FC = () => {
             >
               Download Receipts ({filteredPaymentIds.length})
             </Button>
-            <Button
-              icon={<TableOutlined />}
-              onClick={handleBulkAdd}
-              aria-label="Open bulk payment entry"
-            >
-              Record Bulk Payments
-            </Button>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={handleAdd}
-              style={{ fontWeight: 600 }}
-              aria-label="Record new payment"
-            >
-              Record Payment
-            </Button>
+            {canWritePayments && (
+              <Button
+                icon={<TableOutlined />}
+                onClick={handleBulkAdd}
+                aria-label="Open bulk payment entry"
+              >
+                Record Bulk Payments
+              </Button>
+            )}
+            {canWritePayments && (
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={handleAdd}
+                style={{ fontWeight: 600 }}
+                aria-label="Record new payment"
+              >
+                Record Payment
+              </Button>
+            )}
           </Space>
         </div>
       </div>
@@ -1406,6 +1417,7 @@ const PaymentsPage: React.FC = () => {
               danger
               icon={<DeleteOutlined />}
               onClick={handleBulkDelete}
+              disabled={!canDeletePayments}
               aria-label={`Delete ${selectedRowKeys.length} selected payments`}
             >
               Delete Selected ({selectedRowKeys.length})
@@ -1454,6 +1466,18 @@ const PaymentsPage: React.FC = () => {
           }}
           virtual={filteredPayments.length > 100}
           scroll={{ x: 1200, y: filteredPayments.length > 100 ? 620 : undefined }}
+          locale={{
+            emptyText: (
+              <div style={{ padding: '28px 0' }}>
+                <p style={{ marginBottom: 4 }}>No payments recorded yet</p>
+                <Text type="secondary">
+                  {canWritePayments
+                    ? 'Use "Record Payment" above to add the first payment, or generate maintenance letters in the Letters workspace first.'
+                    : 'Payments appear here once recorded by a user with edit access.'}
+                </Text>
+              </div>
+            )
+          }}
           onRow={(record) => ({
             onClick: () => handlePreviewReceipt(record),
             style: { cursor: 'pointer' }
@@ -1511,7 +1535,8 @@ const PaymentsPage: React.FC = () => {
           setIsModalOpen(false)
           setEditingPayment(null)
         }}
-        confirmLoading={loading}
+        // PRA-UI: disable OK during the save request (double-click guard).
+        confirmLoading={savingPayment}
         okText="Save"
         cancelText="Cancel"
         width={640}

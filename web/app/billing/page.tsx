@@ -68,6 +68,7 @@ import FilterPanel, {
 } from '@/components/shared/FilterPanel'
 import { useWorkingFinancialYear } from '@/contexts/WorkingFinancialYearContext'
 import { useWorkingProject } from '@/contexts/WorkingProjectContext'
+import { useAuth } from '@/contexts/AuthContext'
 import ActionMenuButton from '@/components/shared/ActionMenuButton'
 import { appMessage as message } from '@/utils/appMessage'
 import { appNotification as notification } from '@/utils/appNotification'
@@ -107,6 +108,12 @@ type BillingModalMode = 'create' | 'edit' | 'nextFy'
 const BillingPageContent: React.FC = () => {
   const { workingFY } = useWorkingFinancialYear()
   const { workingProjectId } = useWorkingProject()
+  // PRA-UI (polish audit): letter mutations need `letters:write` on the
+  // backend (deletes need `letters:delete`); read-only roles must not see
+  // actions like Generate / Edit / Recalculate / Delete that can only 403.
+  const { hasPermission } = useAuth()
+  const canWriteLetters = hasPermission('letters:write')
+  const canDeleteLetters = hasPermission('letters:delete')
   const lettersApi = apiBridge.letters as {
     getRecalculationContext: (id: number) => Promise<LetterRecalculationContext>
     recalculateFromCurrentRate: (id: number) => Promise<MaintenanceLetter>
@@ -1004,22 +1011,13 @@ const BillingPageContent: React.FC = () => {
     try {
       await warnAboutMissingLetterheads([id])
       message.loading({ content: 'Generating letter...', key: 'pdf_gen' })
-      const path = await apiBridge.letters.generatePdf(id)
-
+      // PRA-W3 (readiness audit): the web app downloads the PDF directly; the
+      // Electron-era "Show in Folder" affordance was a silent no-op here.
+      await apiBridge.letters.generatePdf(id)
       message.success({ content: 'Maintenance letter ready', key: 'pdf_gen' })
       notification.success({
         title: 'Letter ready',
-        description: 'The maintenance letter was saved.',
-        btn: (
-          <Button
-            type="primary"
-            size="small"
-            icon={<FolderOpenOutlined />}
-            onClick={() => apiBridge.shell.showItemInFolder(path)}
-          >
-            Show in Folder
-          </Button>
-        )
+        description: 'The maintenance letter was downloaded by your browser.'
       })
     } catch (error) {
       message.error({
@@ -1029,13 +1027,9 @@ const BillingPageContent: React.FC = () => {
     }
   }
 
-  const handleOpenLettersFolder = useCallback(async (): Promise<void> => {
-    try {
-      await apiBridge.shell.openOutputFolder('maintenance-letters')
-    } catch {
-      message.error('Could not open the letters folder')
-    }
-  }, [])
+  // PRA-W3 (readiness audit): removed handleOpenLettersFolder — opening a
+  // local output folder is not a web-app capability and the action was a
+  // silent no-op.
 
   const handleEditLetter = async (record: MaintenanceLetter): Promise<void> => {
     if (!record.id) return
@@ -1289,7 +1283,6 @@ const BillingPageContent: React.FC = () => {
           const result = progressEvent.data?.result
           const successCount = result?.generated ?? 0
           const failCount = result?.failed ?? 0
-          const firstSuccessPath = result?.files?.[0] || ''
           const firstError = result?.errors?.[0]
 
           if (successCount === 0 && failCount > 0) {
@@ -1312,25 +1305,11 @@ const BillingPageContent: React.FC = () => {
                   {failCount > 0 ? `, ${failCount} failed` : ''}
                 </div>
                 <div style={{ color: '#666', fontSize: '13px' }}>
-                  Processed: {progressEvent.total || letterIds.length} letters
+                  Processed: {progressEvent.total || letterIds.length} letters.{' '}
+                  {/* PRA-W3 (readiness audit): PDFs ship as one browser-downloaded ZIP. */}
+                  The ZIP file was downloaded by your browser.
                 </div>
               </div>
-            ),
-            btn: (
-              <Button
-                type="primary"
-                size="small"
-                icon={<FolderOpenOutlined />}
-                onClick={() => {
-                  if (firstSuccessPath) {
-                    void apiBridge.shell.showItemInFolder(firstSuccessPath)
-                  } else {
-                    void apiBridge.shell.openOutputFolder('maintenance-letters')
-                  }
-                }}
-              >
-                Show All in Folder
-              </Button>
             )
           })
 
@@ -1799,39 +1778,49 @@ const BillingPageContent: React.FC = () => {
           >
             PDF
           </Button>
-          <span onClick={(e) => e.stopPropagation()}>
-            <ActionMenuButton
-              label="More"
-              ariaLabel={`More actions for unit ${record.unit_number}`}
-              items={[
-                {
-                  key: 'edit',
-                  icon: <EditOutlined />,
-                  label: 'Edit Letter',
-                  onClick: () => handleEditLetter(record)
-                },
-                {
-                  key: 'next-fy',
-                  icon: <PlusOutlined />,
-                  label: 'Generate Next FY',
-                  onClick: () => handleGenerateNextFy(record)
-                },
-                {
-                  key: 'recalculate',
-                  icon: <InfoCircleOutlined />,
-                  label: 'Recalculate From Current Rate',
-                  onClick: () => handleRecalculateFromCurrentRate(record)
-                },
-                {
-                  key: 'delete',
-                  icon: <DeleteOutlined />,
-                  label: 'Delete Letter',
-                  danger: true,
-                  onClick: () => record.id && handleDelete(record.id)
-                }
-              ]}
-            />
-          </span>
+          {(canWriteLetters || canDeleteLetters) && (
+            <span onClick={(e) => e.stopPropagation()}>
+              <ActionMenuButton
+                label="More"
+                ariaLabel={`More actions for unit ${record.unit_number}`}
+                items={[
+                  ...(canWriteLetters
+                    ? [
+                        {
+                          key: 'edit',
+                          icon: <EditOutlined />,
+                          label: 'Edit Letter',
+                          onClick: () => handleEditLetter(record)
+                        },
+                        {
+                          key: 'next-fy',
+                          icon: <PlusOutlined />,
+                          label: 'Generate Next FY',
+                          onClick: () => handleGenerateNextFy(record)
+                        },
+                        {
+                          key: 'recalculate',
+                          icon: <InfoCircleOutlined />,
+                          label: 'Recalculate From Current Rate',
+                          onClick: () => handleRecalculateFromCurrentRate(record)
+                        }
+                      ]
+                    : []),
+                  ...(canDeleteLetters
+                    ? [
+                        {
+                          key: 'delete',
+                          icon: <DeleteOutlined />,
+                          label: 'Delete Letter',
+                          danger: true,
+                          onClick: () => record.id && handleDelete(record.id)
+                        }
+                      ]
+                    : [])
+                ]}
+              />
+            </span>
+          )}
         </Space>
       )
     }
@@ -1957,16 +1946,10 @@ const BillingPageContent: React.FC = () => {
           </div>
           <Space className="responsive-action-bar">
             <ActionMenuButton
-              label="Letters Folder"
+              label="Letters ZIP"
               icon={<FolderOpenOutlined />}
               ariaLabel="Letters folder actions"
               items={[
-                {
-                  key: 'open-folder',
-                  icon: <FolderOpenOutlined />,
-                  label: 'Open Letters Folder',
-                  onClick: () => void handleOpenLettersFolder()
-                },
                 {
                   key: 'download-zip',
                   icon: <DownloadOutlined />,
@@ -1983,9 +1966,11 @@ const BillingPageContent: React.FC = () => {
             >
               Bulk PDF ({filteredLetterIds.length})
             </Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={handleBatchGenerate}>
-              Generate Maintenance Letters
-            </Button>
+            {canWriteLetters && (
+              <Button type="primary" icon={<PlusOutlined />} onClick={handleBatchGenerate}>
+                Generate Maintenance Letters
+              </Button>
+            )}
           </Space>
         </div>
       </div>
@@ -2009,7 +1994,7 @@ const BillingPageContent: React.FC = () => {
             danger
             icon={<DeleteOutlined />}
             onClick={handleBulkDelete}
-            disabled={selectedRowKeys.length === 0 || generatingPdf}
+            disabled={selectedRowKeys.length === 0 || generatingPdf || !canDeleteLetters}
           >
             Delete Selected ({selectedRowKeys.length})
           </Button>
@@ -2166,6 +2151,18 @@ const BillingPageContent: React.FC = () => {
           virtual={filteredLetters.length > 100}
           scroll={{ x: 1290, y: filteredLetters.length > 100 ? 620 : undefined }}
           size="small"
+          locale={{
+            emptyText: (
+              <div style={{ padding: '28px 0' }}>
+                <p style={{ marginBottom: 4 }}>No maintenance letters for this year yet</p>
+                <Text type="secondary">
+                  {canWriteLetters
+                    ? 'Use "Generate Maintenance Letters" above to create them for the working project.'
+                    : 'Letters appear here once generated for the working project.'}
+                </Text>
+              </div>
+            )
+          }}
           rowClassName={(record) => {
             const status = getDisplayStatus(record)
             return status === 'Overdue' ? 'overdue-row' : 

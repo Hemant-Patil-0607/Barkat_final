@@ -47,6 +47,7 @@ import FilterPanel, {
 } from '@/components/shared/FilterPanel'
 import { getCurrentFinancialYear, getUpcomingFinancialYear } from '@/utils/financialYear'
 import { useWorkingFinancialYear } from '@/contexts/WorkingFinancialYearContext'
+import { useAuth } from '@/contexts/AuthContext'
 import { Project, ProjectChargesConfig, ProjectSectorPaymentConfig, ProjectSetupSummary } from '@/types'
 
 // ---------------------------------------------------------------------------
@@ -180,6 +181,11 @@ const IMPORT_PROFILE_LABELS = Object.fromEntries(
 function ProjectsPageContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
+  // PRA-UI (polish audit): the backend rejects every mutating project action
+  // without `projects:write`; the UI must not present actions the user cannot
+  // execute (viewer roles saw Edit/Delete menus that could only ever 403).
+  const { hasPermission } = useAuth()
+  const canManageProjects = hasPermission('projects:write')
   const [modal, modalContextHolder] = Modal.useModal()
   const currentFY = getCurrentFinancialYear()
   const upcomingFY = getUpcomingFinancialYear(currentFY)
@@ -189,6 +195,10 @@ function ProjectsPageContent() {
     Record<number, ProjectSetupSummary>
   >({})
   const [loading, setLoading] = useState(false)
+  // PRA-W10 (readiness audit): the project modal fires two sequential requests
+  // (project save + sector configs); OK must reflect the in-flight state so a
+  // double-click cannot double-create the project.
+  const [savingProject, setSavingProject] = useState(false)
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [isRateModalOpen, setIsRateModalOpen] = useState(false)
   const [editingProject, setEditingProject] = useState<Project | null>(null)
@@ -620,38 +630,28 @@ function ProjectsPageContent() {
   const exportFullBackup = async (): Promise<boolean> => {
     const backupMessageKey = 'project-delete-backup'
 
+    // PRA-W2 (readiness audit): the web app has no local save dialog — the
+    // equivalent safety step uses the same server-side backup + browser
+    // download flow as Settings → Backups (POST /api/backups + artifact
+    // download; R2-gated, fails closed).
+    message.loading({ content: 'Creating backup...', key: backupMessageKey })
     try {
-      const defaultFileName = await apiBridge.backup.getExportDefaultName()
-      const savePath = await apiBridge.dialog.saveFile({
-        title: 'Export Barkat Backup',
-        defaultPath: defaultFileName,
-        filters: [
-          { name: 'Barkat Backup Files', extensions: ['barkatbackup'] },
-          { name: 'SQLite Database Files', extensions: ['db', 'sqlite', 'backup'] },
-          { name: 'All Files', extensions: ['*'] }
-        ]
-      })
-
-      if (!savePath) {
-        message.info('Backup export canceled')
-        return false
-      }
-
-      message.loading({ content: 'Exporting backup...', key: backupMessageKey })
-      const result = await apiBridge.backup.exportBackup(savePath) as { success: boolean; backupPath?: string; error?: string }
+      const result = await apiBridge.backup.exportBackup() as { success: boolean; backupPath?: string; error?: string }
       if (!result.success || !result.backupPath) {
         message.error({
-          content: `Could not export the backup: ${result.error || 'Unknown error'}`,
+          content: `Could not create the backup: ${result.error || 'Unknown error'}`,
           key: backupMessageKey
         })
         return false
       }
-
-      message.success({ content: 'Backup exported', key: backupMessageKey })
+      message.success({
+        content: 'Backup created and downloaded. It is also listed under Settings → Backups.',
+        key: backupMessageKey
+      })
       return true
     } catch (error) {
       message.error({
-        content: `Could not export the backup: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        content: `Could not create the backup: ${error instanceof Error ? error.message : 'Unknown error'}`,
         key: backupMessageKey
       })
       return false
@@ -695,12 +695,12 @@ function ProjectsPageContent() {
     const handleExportBackup = async (): Promise<void> => {
       closeDialog()
       const exported = await exportFullBackup()
-      if (exported) {
-        openDeletePrompt({
-          ...options,
-          backupDone: true
-        })
-      }
+      // PRA-W2: reopen the delete prompt even when the backup failed so the
+      // dialog can never be lost by pressing Export Backup.
+      openDeletePrompt({
+        ...options,
+        backupDone: exported
+      })
     }
 
     const handleDeleteNow = async (): Promise<void> => {
@@ -775,6 +775,7 @@ function ProjectsPageContent() {
   }
 
   const handleModalOk = async (): Promise<void> => {
+    setSavingProject(true)
     try {
       const values = await form.validateFields()
       const normalizedValues: Partial<Project> = {
@@ -860,6 +861,8 @@ function ProjectsPageContent() {
     } catch (error) {
       console.error(error)
       message.error(error instanceof Error ? error.message : 'Could not save the project')
+    } finally {
+      setSavingProject(false)
     }
   }
 
@@ -960,27 +963,29 @@ function ProjectsPageContent() {
               Rates
             </Button>
           </Tooltip>
-          <span>
-            <ActionMenuButton
-              label="More"
-              ariaLabel={`More actions for project ${record.name}`}
-              items={[
-                {
-                  key: 'edit',
-                  icon: <EditOutlined />,
-                  label: 'Edit Project',
-                  onClick: () => handleEdit(record)
-                },
-                {
-                  key: 'delete',
-                  icon: <DeleteOutlined />,
-                  label: 'Delete Project',
-                  danger: true,
-                  onClick: () => handleDelete(record.id!)
-                }
-              ]}
-            />
-          </span>
+          {canManageProjects && (
+            <span>
+              <ActionMenuButton
+                label="More"
+                ariaLabel={`More actions for project ${record.name}`}
+                items={[
+                  {
+                    key: 'edit',
+                    icon: <EditOutlined />,
+                    label: 'Edit Project',
+                    onClick: () => handleEdit(record)
+                  },
+                  {
+                    key: 'delete',
+                    icon: <DeleteOutlined />,
+                    label: 'Delete Project',
+                    danger: true,
+                    onClick: () => handleDelete(record.id!)
+                  }
+                ]}
+              />
+            </span>
+          )}
         </Space>
       )
     }
@@ -999,19 +1004,23 @@ function ProjectsPageContent() {
           </Text>
         </div>
         <Space wrap className="responsive-action-bar">
-          <Upload
-            beforeUpload={(file) => {
-              handleStandardWorkbookImport(file)
-              return false
-            }}
-            showUploadList={false}
-            accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-          >
-            <Button icon={<UploadOutlined />}>Import Workbook</Button>
-          </Upload>
-          <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
-            Add Project
-          </Button>
+          {canManageProjects && (
+            <Upload
+              beforeUpload={(file) => {
+                handleStandardWorkbookImport(file)
+                return false
+              }}
+              showUploadList={false}
+              accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+            >
+              <Button icon={<UploadOutlined />}>Import Workbook</Button>
+            </Upload>
+          )}
+          {canManageProjects && (
+            <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+              Add Project
+            </Button>
+          )}
         </Space>
       </div>
 
@@ -1051,9 +1060,11 @@ function ProjectsPageContent() {
             {selectedRowKeys.length} project{selectedRowKeys.length !== 1 ? 's' : ''} selected
           </Text>
           <Space wrap>
-            <Button danger icon={<DeleteOutlined />} onClick={handleBulkDelete}>
-              Delete Selected ({selectedRowKeys.length})
-            </Button>
+            {canManageProjects && (
+              <Button danger icon={<DeleteOutlined />} onClick={handleBulkDelete}>
+                Delete Selected ({selectedRowKeys.length})
+              </Button>
+            )}
           </Space>
         </div>
       )}
@@ -1176,6 +1187,18 @@ function ProjectsPageContent() {
           }}
           virtual={filteredProjects.length > 100}
           scroll={{ x: 'max-content', y: filteredProjects.length > 100 ? 620 : undefined }}
+          locale={{
+            emptyText: (
+              <div style={{ padding: '28px 0' }}>
+                <p style={{ marginBottom: 4 }}>No projects yet</p>
+                <Text type="secondary">
+                  {canManageProjects
+                    ? 'Use "Add Project" above to create the first project, or import a workbook.'
+                    : 'Projects appear here once created by a user with edit access.'}
+                </Text>
+              </div>
+            )
+          }}
         />
       </div>
 
@@ -1184,6 +1207,10 @@ function ProjectsPageContent() {
         title={editingProject ? 'Edit project' : 'Add project'}
         open={isModalOpen}
         onOk={handleModalOk}
+        // PRA-W10 (readiness audit): OK shows the in-flight state for the
+        // project + sector-config save chain so a double-click cannot
+        // double-create the project.
+        confirmLoading={savingProject}
         onCancel={() => setIsModalOpen(false)}
         okText="Save"
         cancelText="Cancel"

@@ -5,7 +5,7 @@
  *     fails CLOSED on the artifact download because the local environment has
  *     no R2 object storage — the UI surfaces the error honestly (no fake file).
  *  2. "Restore from Backup" with a REAL artifact (rt-backup.json regenerated
- *     from live PostgreSQL in the exact schema backupService writes) previews
+ *     in-test from live PostgreSQL in the exact schema backupService writes) previews
  *     server-side with exact counts, then restores inside a single
  *     transaction after explicit confirmation; the dataset round-trips back
  *     to identical row counts.
@@ -26,8 +26,81 @@ import {
 } from './_rt'
 import path from 'path'
 import fs from 'fs'
+import { execFileSync } from 'child_process'
 
 const ARTIFACT = path.join(ART_DIR, 'rt-backup.json')
+
+/**
+ * Regenerate the restore artifact from the LIVE PostgreSQL database, in the
+ * exact format backupService.createCloudBackup writes (15 tables, JSON).
+ * Previously this file was static between sweeps, so any dataset drift made
+ * the restore round-trip assert against a mismatched snapshot. Regenerating
+ * here makes b15 order-independent: baseline == artifact == post-restore.
+ */
+const BACKUP_TABLES = [
+  'projects',
+  'units',
+  'project_sector_payment_configs',
+  'project_addon_templates',
+  'project_charges_config',
+  'maintenance_rates',
+  'maintenance_slabs',
+  'maintenance_letters',
+  'add_ons',
+  'payments',
+  'receipts',
+  'excel_import_log',
+  'settings',
+  'payment_links',
+  'whatsapp_logs'
+] as const
+
+function regenerateArtifact(): number {
+  const dump: Record<string, unknown> = {
+    _meta: { createdAt: new Date().toISOString(), version: '1.0' }
+  }
+  for (const t of BACKUP_TABLES) {
+    // backupService's export returns raw `SELECT *` rows through Prisma, so
+    // JSON.stringify serializes `date` columns as full ISO timestamps. Plain
+    // row_to_json emits "YYYY-MM-DD" strings, which Prisma rejects on restore.
+    // Cast every date-typed column to a full ISO string to keep the artifact
+    // byte-compatible with what restorePreviousBackup expects.
+    const cols = execFileSync(
+      'docker',
+      [
+        'exec', 'barkat-pg', 'psql', '-U', 'postgres', '-d', 'barkat_test',
+        '-t', '-A', '-F', '|', '-c',
+        `SELECT column_name, data_type FROM information_schema.columns WHERE table_name='${t.replace(/;/g, '')}' ORDER BY ordinal_position`
+      ],
+      { encoding: 'utf8' }
+    ).trim()
+    const selectList = cols
+      .split('\n')
+      .filter((line) => line.includes('|'))
+      .map((line) => {
+        const idx = line.lastIndexOf('|')
+        const col = line.slice(0, idx).replace(/^"|"$/g, '')
+        const type = line.slice(idx + 1)
+        return type === 'date'
+          ? `${col}::text || 'T00:00:00.000Z' AS "${col}"`
+          : `"${col}"`
+      })
+      .join(', ')
+    const text = execFileSync(
+      'docker',
+      [
+        'exec', 'barkat-pg', 'psql', '-U', 'postgres', '-d', 'barkat_test',
+        '-t', '-A', '-c',
+        `SELECT COALESCE((SELECT json_agg(row_to_json(x))::text FROM (SELECT ${selectList} FROM "${t.replace(/;/g, '')}" LIMIT 100000) x), '[]')`
+      ],
+      { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 }
+    ).trim()
+    dump[t] = text === '' ? [] : JSON.parse(text)
+  }
+  const json = JSON.stringify(dump, null, 2)
+  fs.writeFileSync(ARTIFACT, json, 'utf8')
+  return Buffer.byteLength(json, 'utf8')
+}
 
 test('settings: backup export fails closed without R2 + real artifact preview/restore round-trip', async ({ page }) => {
   test.setTimeout(240000)
@@ -63,15 +136,18 @@ test('settings: backup export fails closed without R2 + real artifact preview/re
   }
   // eslint-disable-next-line no-console
   console.log(`[b15] baseline counts ${JSON.stringify(baseCounts)}`)
-  const backupsBefore = dbScalar('SELECT COUNT(*) FROM backup_logs;')
+  // PRA fix: backup retention keeps only the last 30 logs (backupService),
+  // so COUNT(*) stops growing once the cap is reached. The retention-aware
+  // signal is "a new row exists", verified via the newest row id.
+  const newestBeforeApi = psql('SELECT id FROM backup_logs ORDER BY created_at DESC LIMIT 1;')
 
   // ---- 1. Export: real backup record, fail-closed download ----
   const createRes = await api(page, 'POST', '/api/backups/', {})
   expect(createRes.status, 'POST /api/backups 201').toBe(201)
-  const backupsAfterCreate = dbScalar('SELECT COUNT(*) FROM backup_logs;')
+  const newestAfterApi = psql('SELECT id FROM backup_logs ORDER BY created_at DESC LIMIT 1;')
   expect(
-    Number(backupsAfterCreate) > Number(backupsBefore),
-    'backup_log grew',
+    newestAfterApi && newestAfterApi !== newestBeforeApi,
+    'API export recorded a new backup_log row (retention caps the total)',
   ).toBe(true)
 
   await page.reload()
@@ -83,21 +159,20 @@ test('settings: backup export fails closed without R2 + real artifact preview/re
 
   // UI Export: backup record gets created, then the R2-missing download
   // path throws — the honest error message appears, no fake success.
+  const newestBeforeUi = psql('SELECT id FROM backup_logs ORDER BY created_at DESC LIMIT 1;')
   await page.getByRole('button', { name: /Export Backup File/ }).click()
   await expect(
     page.locator('.ant-message-notice', { hasText: 'Could not export the backup' }),
   ).toBeVisible({ timeout: 60000 })
-  const backupsAfterUi = dbScalar('SELECT COUNT(*) FROM backup_logs;')
+  const newestAfterUi = psql('SELECT id FROM backup_logs ORDER BY created_at DESC LIMIT 1;')
   expect(
-    Number(backupsAfterUi) > Number(backupsAfterCreate),
-    'UI export attempted added another backup_log row',
+    newestAfterUi && newestAfterUi !== newestBeforeUi,
+    'UI export attempted added another backup_log row (retention caps the total)',
   ).toBe(true)
 
-  // ---- 2. Restore: real artifact via file picker → preview → confirm → commit ----
-  expect(
-    fs.statSync(ARTIFACT).size,
-    'real dump artifact regenerated from live PostgreSQL exists',
-  ).toBeGreaterThan(1000000)
+  // ---- 2. Restore: live artifact via file picker → preview → confirm → commit ----
+  const artifactBytes = regenerateArtifact()
+  console.log(`[b15] artifact regenerated from live PostgreSQL: ${artifactBytes} bytes`)
 
   const chooserPromise = page.waitForEvent('filechooser', { timeout: 30000 })
   await page.getByRole('button', { name: /Restore from Backup/ }).click()

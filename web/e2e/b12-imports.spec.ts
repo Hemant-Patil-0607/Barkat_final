@@ -61,6 +61,17 @@ async function runImport(page: import('@playwright/test').Page, mode: 'units' | 
 
 test('b12: Units import — preview (zero writes) → commit → DB + UI refresh', async ({ page }) => {
   const pid = Number(dbScalar(`SELECT id FROM projects WHERE name='${RT_PROJECT}'`))
+  // Re-run hygiene: the unit importer treats an existing unit_number as a skip.
+  // Clear previously imported rows (and any letters/add-ons tied to them) so
+  // the commit always writes exactly the workbook's 3 units.
+  psql(`
+    DELETE FROM add_ons WHERE letter_id IN (
+      SELECT id FROM maintenance_letters WHERE project_id=${pid} AND unit_id IN (
+        SELECT id FROM units WHERE project_id=${pid} AND unit_number IN ('RT-103','RT-104','RT-105')));
+    DELETE FROM maintenance_letters WHERE project_id=${pid} AND unit_id IN (
+      SELECT id FROM units WHERE project_id=${pid} AND unit_number IN ('RT-103','RT-104','RT-105'));
+    DELETE FROM units WHERE project_id=${pid} AND unit_number IN ('RT-103','RT-104','RT-105');
+  `)
   await login(page)
   await setWorkingProject(page, pid)
   await page.goto(`${BASE}/units`)
@@ -94,6 +105,15 @@ test('b12: Units import — preview (zero writes) → commit → DB + UI refresh
 
 test('b12: Ledger import — preview → commit → letters in PostgreSQL + isolation', async ({ page }) => {
   const pid = Number(dbScalar(`SELECT id FROM projects WHERE name='${RT_PROJECT}'`))
+  // Re-run hygiene: clear ledger-import letters (RT-103/104/105) left by a
+  // previous run so the commit always creates exactly the workbook's 3 letters.
+  psql(`
+    DELETE FROM add_ons WHERE letter_id IN (
+      SELECT id FROM maintenance_letters WHERE project_id=${pid} AND unit_id IN (
+        SELECT id FROM units WHERE project_id=${pid} AND unit_number IN ('RT-103','RT-104','RT-105')));
+    DELETE FROM maintenance_letters WHERE project_id=${pid} AND unit_id IN (
+      SELECT id FROM units WHERE project_id=${pid} AND unit_number IN ('RT-103','RT-104','RT-105'));
+  `)
   await login(page)
   await setWorkingProject(page, pid)
   await page.goto(`${BASE}/units`)

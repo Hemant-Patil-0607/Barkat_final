@@ -29,6 +29,7 @@ import { MaintenanceRate, MaintenanceSlab, ProjectChargesConfig } from '@/types'
 import FilterPanel, { createSelectFilter } from '@/components/shared/FilterPanel'
 import { getCurrentFinancialYear, getUpcomingFinancialYear } from '@/utils/financialYear'
 import { appMessage as message } from '@/utils/appMessage'
+import { useAuth } from '@/contexts/AuthContext'
 
 interface MaintenanceRateModalProps {
   projectId: number
@@ -112,6 +113,10 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
   visible,
   onCancel
 }) => {
+  // PRA-UI (polish audit): all rate/slab writes need `billing:write` on the
+  // backend; a read-only role must not see Add/Edit/Delete controls at all.
+  const { hasPermission } = useAuth()
+  const canWriteRates = hasPermission('billing:write')
   const [rates, setRates] = useState<MaintenanceRate[]>([])
   const [loading, setLoading] = useState(false)
   const [loadingSlabs, setLoadingSlabs] = useState(false)
@@ -626,14 +631,16 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
       key: 'actions',
       render: (_: unknown, record: MaintenanceRate): React.ReactNode => (
         <Space>
-          <Button
-            size="small"
-            icon={<EditOutlined />}
-            onClick={() => handleEditRate(record)}
-            aria-label={`Edit ${record.financial_year} ${record.unit_type || 'Bungalow'} rate`}
-          >
-            Edit
-          </Button>
+          {canWriteRates && (
+            <Button
+              size="small"
+              icon={<EditOutlined />}
+              onClick={() => handleEditRate(record)}
+              aria-label={`Edit ${record.financial_year} ${record.unit_type || 'Bungalow'} rate`}
+            >
+              Edit
+            </Button>
+          )}
           <Button
             size="small"
             icon={<PercentageOutlined />}
@@ -644,20 +651,22 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
           >
             Slabs
           </Button>
-          <Popconfirm
-            title="Delete rate?"
-            description="This cannot be undone."
-            onConfirm={() => handleDeleteRate(record.id!)}
-            okText="Delete"
-            cancelText="Cancel"
-          >
-            <Button
-              size="small"
-              danger
-              icon={<DeleteOutlined />}
-              aria-label={`Delete ${record.financial_year} ${record.unit_type || 'Bungalow'} rate`}
-            />
-          </Popconfirm>
+          {canWriteRates && (
+            <Popconfirm
+              title="Delete rate?"
+              description="This cannot be undone."
+              onConfirm={() => handleDeleteRate(record.id!)}
+              okText="Delete"
+              cancelText="Cancel"
+            >
+              <Button
+                size="small"
+                danger
+                icon={<DeleteOutlined />}
+                aria-label={`Delete ${record.financial_year} ${record.unit_type || 'Bungalow'} rate`}
+              />
+            </Popconfirm>
+          )}
         </Space>
       )
     }
@@ -688,28 +697,32 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
       key: 'action',
       render: (_: unknown, record: MaintenanceSlab): React.ReactNode => (
         <Space>
-          <Button
-            size="small"
-            icon={<EditOutlined />}
-            onClick={() => handleEditSlab(record)}
-            aria-label={`Edit slab with ${record.discount_percentage}% discount due ${record.due_date}`}
-          >
-            Edit
-          </Button>
-          <Popconfirm
-            title="Delete slab?"
-            description="This cannot be undone."
-            onConfirm={() => handleDeleteSlab(record.id!)}
-            okText="Delete"
-            cancelText="Cancel"
-          >
+          {canWriteRates && (
             <Button
               size="small"
-              danger
-              icon={<DeleteOutlined />}
-              aria-label={`Delete slab with ${record.discount_percentage}% discount due ${record.due_date}`}
-            />
-          </Popconfirm>
+              icon={<EditOutlined />}
+              onClick={() => handleEditSlab(record)}
+              aria-label={`Edit slab with ${record.discount_percentage}% discount due ${record.due_date}`}
+            >
+              Edit
+            </Button>
+          )}
+          {canWriteRates && (
+            <Popconfirm
+              title="Delete slab?"
+              description="This cannot be undone."
+              onConfirm={() => handleDeleteSlab(record.id!)}
+              okText="Delete"
+              cancelText="Cancel"
+            >
+              <Button
+                size="small"
+                danger
+                icon={<DeleteOutlined />}
+                aria-label={`Delete slab with ${record.discount_percentage}% discount due ${record.due_date}`}
+              />
+            </Popconfirm>
+          )}
         </Space>
       )
     }
@@ -782,22 +795,26 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
                 >
                   Action
                 </span>
-                <Button
-                  type="primary"
-                  icon={<PlusOutlined />}
-                  onClick={() => {
-                    setEditingRateId(null)
-                    rateForm.resetFields()
-                    rateForm.setFieldsValue({
-                      financial_year: workingFinancialYear,
-                      billing_frequency: 'YEARLY'
-                    })
-                    setIsAddingRate(true)
-                  }}
-                  disabled={isAddingRate}
-                >
-                  {'Add Rate'}
-                </Button>
+                {canWriteRates ? (
+                  <Button
+                    type="primary"
+                    icon={<PlusOutlined />}
+                    onClick={() => {
+                      setEditingRateId(null)
+                      rateForm.resetFields()
+                      rateForm.setFieldsValue({
+                        financial_year: workingFinancialYear,
+                        billing_frequency: 'YEARLY'
+                      })
+                      setIsAddingRate(true)
+                    }}
+                    disabled={isAddingRate}
+                  >
+                    {'Add Rate'}
+                  </Button>
+                ) : (
+                  <Text type="secondary">Read-only access</Text>
+                )}
               </div>
             </FilterPanel>
           </Space>
@@ -964,7 +981,9 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
           loading={loading}
           pagination={{ pageSize: 5, showSizeChanger: false }}
           locale={{
-            emptyText: 'No rates found. Click "Add Rate" to create your first rate.'
+            emptyText: canWriteRates
+              ? 'No rates found. Click "Add Rate" to create your first rate.'
+              : 'No rates configured for this project yet.'
           }}
           scroll={{ x: 'max-content' }}
         />
@@ -1002,20 +1021,22 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
                   ? `${slabs.length} slab${slabs.length !== 1 ? 's' : ''} configured`
                   : 'No slabs configured yet'}
               </Text>
-              <Tooltip title="Add discount slabs for early payments">
-                <Button
-                  type="primary"
-                  icon={<PlusOutlined />}
-                  onClick={() => {
-                    setEditingSlabId(null)
-                    slabForm.resetFields()
-                    setIsAddingSlab(true)
-                  }}
-                  disabled={isAddingSlab}
-                >
-                  Add Slab
-                </Button>
-              </Tooltip>
+              {canWriteRates && (
+                <Tooltip title="Add discount slabs for early payments">
+                  <Button
+                    type="primary"
+                    icon={<PlusOutlined />}
+                    onClick={() => {
+                      setEditingSlabId(null)
+                      slabForm.resetFields()
+                      setIsAddingSlab(true)
+                    }}
+                    disabled={isAddingSlab}
+                  >
+                    Add Slab
+                  </Button>
+                </Tooltip>
+              )}
             </div>
 
             {isAddingSlab && (
@@ -1077,7 +1098,9 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
                 pagination={false}
                 loading={loadingSlabs}
                 locale={{
-                  emptyText: 'No slabs found. Click "Add Slab" to create your first discount slab.'
+                  emptyText: canWriteRates
+                    ? 'No slabs found. Click "Add Slab" to create your first discount slab.'
+                    : 'No discount slabs configured for this rate.'
                 }}
               />
             ) : (

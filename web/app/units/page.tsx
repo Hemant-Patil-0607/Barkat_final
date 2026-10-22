@@ -97,6 +97,16 @@ const UnitsPageContent: React.FC = () => {
     [user]
   )
   const canImport = canImportUnits || canImportLedger
+  // PRA-UI (polish audit): hide write/delete controls the backend would refuse
+  // (units mutations need `units:write`; deletes need `units:delete`).
+  const canWriteUnits = useMemo(
+    () => Boolean(user?.permissions?.includes('units:write')),
+    [user]
+  )
+  const canDeleteUnits = useMemo(
+    () => Boolean(user?.permissions?.includes('units:delete')),
+    [user]
+  )
 
   const unitFilterFields = useMemo(
     () => [
@@ -309,13 +319,25 @@ const UnitsPageContent: React.FC = () => {
       }
       if (editingUnit?.id) {
         await apiBridge.units.update(editingUnit.id, payload)
+        message.success('Unit updated')
       } else {
         await apiBridge.units.create(payload)
+        message.success('Unit added')
       }
       setIsModalOpen(false)
       fetchData()
-    } catch {
-      // Validation or API errors will show via form or message
+    } catch (error) {
+      // Form validation rejections are surfaced inline by the form; everything
+      // else is a real save failure and must not fail silently (PRA-UI: honest
+      // error feedback — the modal stays open with the user's input intact).
+      const err = error as { errorFields?: unknown[] }
+      if (!err?.errorFields) {
+        message.error(
+          error instanceof Error && error.message
+            ? `Could not save the unit: ${error.message}`
+            : 'Could not save the unit'
+        )
+      }
     } finally {
       setLoading(false)
     }
@@ -436,27 +458,42 @@ const UnitsPageContent: React.FC = () => {
           >
             Payment
           </Button>
-          <span>
-            <ActionMenuButton
-              label="More"
-              ariaLabel={`More actions for unit ${record.unit_number}`}
-              items={[
-                {
-                  key: 'edit',
-                  icon: <EditOutlined />,
-                  label: 'Edit Unit',
-                  onClick: () => handleEdit(record)
-                },
-                {
-                  key: 'delete',
-                  icon: <DeleteOutlined />,
-                  label: 'Delete Unit',
-                  danger: true,
-                  onClick: () => handleDelete(record.id!)
-                }
-              ]}
-            />
-          </span>
+          {/*
+            PRA-UI: viewer roles have neither units:write nor units:delete, so
+            the More menu (Edit/Delete) is hidden instead of showing actions
+            that could only ever return 403.
+          */}
+          {(canWriteUnits || canDeleteUnits) && (
+            <span>
+              <ActionMenuButton
+                label="More"
+                ariaLabel={`More actions for unit ${record.unit_number}`}
+                items={[
+                  ...(canWriteUnits
+                    ? [
+                        {
+                          key: 'edit',
+                          icon: <EditOutlined />,
+                          label: 'Edit Unit',
+                          onClick: () => handleEdit(record)
+                        }
+                      ]
+                    : []),
+                  ...(canDeleteUnits
+                    ? [
+                        {
+                          key: 'delete',
+                          icon: <DeleteOutlined />,
+                          label: 'Delete Unit',
+                          danger: true,
+                          onClick: () => handleDelete(record.id!)
+                        }
+                      ]
+                    : [])
+                ]}
+              />
+            </span>
+          )}
         </Space>
       )
     }
@@ -488,19 +525,21 @@ const UnitsPageContent: React.FC = () => {
             </Text>
           </div>
           <Space wrap className="responsive-action-bar" align="center">
-            {canImport && (
-              <>
-                <Button icon={<UploadOutlined />} onClick={() => setImportMode('units')}>
-                  Import Units
-                </Button>
-                <Button icon={<UploadOutlined />} onClick={() => setImportMode('ledger')}>
-                  Import Ledger
-                </Button>
-              </>
+            {canImportUnits && (
+              <Button icon={<UploadOutlined />} onClick={() => setImportMode('units')}>
+                Import Units
+              </Button>
             )}
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => handleAdd()}>
-              Add Unit
-            </Button>
+            {canImportLedger && (
+              <Button icon={<UploadOutlined />} onClick={() => setImportMode('ledger')}>
+                Import Ledger
+              </Button>
+            )}
+            {canWriteUnits && (
+              <Button type="primary" icon={<PlusOutlined />} onClick={() => handleAdd()}>
+                Add Unit
+              </Button>
+            )}
           </Space>
         </div>
       </div>
@@ -518,7 +557,7 @@ const UnitsPageContent: React.FC = () => {
             >
               Generate Letters ({selectedRowKeys.length})
             </Button>
-            <Button danger icon={<DeleteOutlined />} onClick={handleBulkDelete}>
+            <Button danger icon={<DeleteOutlined />} onClick={handleBulkDelete} disabled={!canDeleteUnits}>
               Delete ({selectedRowKeys.length})
             </Button>
           </Space>
@@ -560,6 +599,18 @@ const UnitsPageContent: React.FC = () => {
               onShowSizeChange: (_, size) => setPageSize(size)
             }}
             size="small"
+            locale={{
+              emptyText: (
+                <div style={{ padding: '28px 0' }}>
+                  <p style={{ marginBottom: 4 }}>No units in this project yet</p>
+                  <Text type="secondary">
+                    {canWriteUnits
+                      ? 'Use "Add Unit" above, or "Import Units" to bring them in from Excel.'
+                      : 'Units appear here once they are added by a user with edit access.'}
+                  </Text>
+                </div>
+              )
+            }}
             scroll={{ x: 'max-content' }}
           />
         </div>
@@ -580,6 +631,9 @@ const UnitsPageContent: React.FC = () => {
         title={editingUnit ? 'Edit unit' : 'Add unit'}
         open={isModalOpen}
         onOk={handleModalOk}
+        // PRA-W10 (readiness audit): show the in-flight state on OK so a
+        // double-click cannot fire a second create/update request.
+        confirmLoading={loading}
         onCancel={() => {
           setIsModalOpen(false)
         }}

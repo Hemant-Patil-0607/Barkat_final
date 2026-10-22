@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react'
 import { apiBridge } from '@/services/apiBridge'
 import { apiClient, isCloudMode } from '@/services/apiClient'
+import { useAuth } from '@/contexts/AuthContext'
 import { Card, Button, Typography, Space, Divider, Alert, Modal, List, Tag, Form, Input } from 'antd'
 import { DownloadOutlined, UploadOutlined, ToolOutlined, DatabaseOutlined, LockOutlined, CheckCircleOutlined } from '@ant-design/icons'
 import { appMessage as message } from '@/utils/appMessage'
@@ -43,6 +44,12 @@ type AppInfo = {
 }
 
 const Settings: React.FC = () => {
+  // PRA-UI (polish audit): Export/Restore require `backup:write`, Check &
+  // Repair requires `settings:write` on the backend; other roles must not
+  // be presented with buttons that can only ever return 403.
+  const { hasPermission } = useAuth()
+  const canManageBackups = hasPermission('backup:write')
+  const canRepairData = hasPermission('settings:write')
   const [exporting, setExporting] = useState(false)
   const [importing, setImporting] = useState(false)
   const [repairing, setRepairing] = useState(false)
@@ -269,41 +276,47 @@ const Settings: React.FC = () => {
       </div>
 
         <div className="page-info-grid">
-          <Card title="Export Backup" className="page-action-card">
-            <Paragraph>
-              Export a cloud backup.
-            </Paragraph>
-            <Text type="secondary" className="page-helper-text">
-              Creates a cloud backup of your database tables.
-            </Text>
-            <Button icon={<DownloadOutlined />} onClick={handleExport} loading={exporting}>
-              Export Backup File
-            </Button>
-          </Card>
+          {canManageBackups && (
+            <Card title="Export Backup" className="page-action-card">
+              <Paragraph>
+                Export a cloud backup.
+              </Paragraph>
+              <Text type="secondary" className="page-helper-text">
+                Creates a cloud backup of your database tables.
+              </Text>
+              <Button icon={<DownloadOutlined />} onClick={handleExport} loading={exporting}>
+                Export Backup File
+              </Button>
+            </Card>
+          )}
 
-          <Card title="Restore Backup" className="page-action-card">
-            <Paragraph>
-              Restore a previously exported cloud backup.
-            </Paragraph>
-          <Text type="secondary" className="page-helper-text">
-            Restores the database from a backup artifact.
-          </Text>
-          <Button icon={<UploadOutlined />} onClick={handleImport} loading={importing}>
-            Restore from Backup
-          </Button>
-        </Card>
+          {canManageBackups && (
+            <Card title="Restore Backup" className="page-action-card">
+              <Paragraph>
+                Restore a previously exported cloud backup.
+              </Paragraph>
+              <Text type="secondary" className="page-helper-text">
+                Restores the database from a backup artifact.
+              </Text>
+              <Button icon={<UploadOutlined />} onClick={handleImport} loading={importing}>
+                Restore from Backup
+              </Button>
+            </Card>
+          )}
 
-        <Card title="Repair Data" className="page-action-card">
-          <Paragraph>
-            Check the local database for common data issues.
-          </Paragraph>
-          <Text type="secondary" className="page-helper-text">
-            Use this after a failed import, restore, or if data looks wrong.
-          </Text>
-          <Button icon={<ToolOutlined />} onClick={handleDatabaseRepair} loading={repairing}>
-            Check & Repair
-          </Button>
-        </Card>
+          {canRepairData && (
+            <Card title="Repair Data" className="page-action-card">
+              <Paragraph>
+                Check the cloud database for common data issues.
+              </Paragraph>
+              <Text type="secondary" className="page-helper-text">
+                Use this after a failed import, restore, or if data looks wrong.
+              </Text>
+              <Button icon={<ToolOutlined />} onClick={handleDatabaseRepair} loading={repairing}>
+                Check &amp; Repair
+              </Button>
+            </Card>
+          )}
 
         {isCloudMode() && (
           <Card title="Change Password" className="page-action-card" style={{ gridColumn: '1 / -1' }}>
