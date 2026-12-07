@@ -143,7 +143,7 @@ const Reports: React.FC = () => {
         }
       })
     ],
-    [projects, unitTypes]
+    [unitTypes]
   )
 
   const reportFilterValues = useMemo(

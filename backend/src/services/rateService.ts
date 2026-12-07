@@ -28,16 +28,18 @@ export async function createRate(data: Record<string, unknown>, projectIds?: num
   if (!fy) throw new AppError(400, 'financial_year is required', 'VALIDATION_ERROR')
   const ratePerSqft = Number(data.rate_per_sqft ?? data.ratePerSqft)
   if (!ratePerSqft || ratePerSqft <= 0) throw new AppError(400, 'Valid rate_per_sqft is required', 'VALIDATION_ERROR')
+  const unitTypeRaw = (data.unit_type ?? data.unitType) as string | undefined
+  const billingFrequencyRaw = (data.billing_frequency ?? data.billingFrequency) as string | undefined
 
   return prisma.maintenanceRate.create({
     data: {
       projectId,
       financialYear: fy,
-      unitType: (data.unit_type ?? data.unitType as string) || 'Bungalow',
+      unitType: unitTypeRaw || 'Bungalow',
       ratePerSqft: ratePerSqft as never,
       gstPercent: (Number(data.gst_percent ?? data.gstPercent) || 0) as never,
       penaltyPercentage: data.penalty_percentage != null ? Number(data.penalty_percentage) as never : (data.penaltyPercentage != null ? Number(data.penaltyPercentage) as never : null),
-      billingFrequency: (data.billing_frequency ?? data.billingFrequency as string) || 'YEARLY',
+      billingFrequency: billingFrequencyRaw || 'YEARLY',
     },
   })
 }
@@ -58,12 +60,15 @@ export async function deleteRate(id: number, projectIds?: number[] | null) {
   await prisma.maintenanceRate.delete({ where: { id } })
 }
 
-// Slabs
-export async function listSlabs(rateId: number) {
+// Slabs — PRA-1 (readiness audit): every slab op must resolve the parent rate
+// and enforce the caller's project scope before touching data.
+export async function listSlabs(rateId: number, projectIds?: number[] | null) {
+  await getRateById(rateId, projectIds)
   return prisma.maintenanceSlab.findMany({ where: { rateId }, orderBy: { dueDate: 'asc' } })
 }
 
-export async function addSlab(rateId: number, data: Record<string, unknown>) {
+export async function addSlab(rateId: number, data: Record<string, unknown>, projectIds?: number[] | null) {
+  await getRateById(rateId, projectIds)
   return prisma.maintenanceSlab.create({
     data: {
       rateId,
@@ -74,7 +79,11 @@ export async function addSlab(rateId: number, data: Record<string, unknown>) {
   })
 }
 
-export async function updateSlab(id: number, data: Record<string, unknown>) {
+export async function updateSlab(id: number, data: Record<string, unknown>, projectIds?: number[] | null) {
+  if (!Number.isFinite(id)) throw new AppError(404, 'Slab not found', 'NOT_FOUND')
+  const slab = await prisma.maintenanceSlab.findUnique({ where: { id } })
+  if (!slab) throw new AppError(404, 'Slab not found', 'NOT_FOUND')
+  await getRateById(slab.rateId, projectIds)
   const update: Record<string, unknown> = {}
   if (data.due_date !== undefined || data.dueDate !== undefined) update.dueDate = new Date(data.due_date as string ?? data.dueDate as string)
   if (data.discount_percentage !== undefined || data.discountPercentage !== undefined) update.discountPercentage = Number(data.discount_percentage ?? data.discountPercentage)
@@ -82,6 +91,10 @@ export async function updateSlab(id: number, data: Record<string, unknown>) {
   return prisma.maintenanceSlab.update({ where: { id }, data: update as never })
 }
 
-export async function deleteSlab(id: number) {
+export async function deleteSlab(id: number, projectIds?: number[] | null) {
+  if (!Number.isFinite(id)) throw new AppError(404, 'Slab not found', 'NOT_FOUND')
+  const slab = await prisma.maintenanceSlab.findUnique({ where: { id } })
+  if (!slab) throw new AppError(404, 'Slab not found', 'NOT_FOUND')
+  await getRateById(slab.rateId, projectIds)
   await prisma.maintenanceSlab.delete({ where: { id } })
 }

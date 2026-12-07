@@ -20,7 +20,15 @@ export default defineConfig({
       }
     }
   },
-  preload: {},
+  preload: {
+    build: {
+      // The preload runs with sandbox: true, where Electron only allows a tiny
+      // built-in module allow-list. externalizeDeps (on by default in
+      // electron-vite 5) would leave require('@electron-toolkit/preload') in the
+      // bundle and break every renderer bridge. Bundle the dependencies instead.
+      externalizeDeps: false
+    }
+  },
   renderer: {
     resolve: {
       alias: {

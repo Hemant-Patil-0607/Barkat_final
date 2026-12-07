@@ -4,6 +4,12 @@
 **Mode:** READ-ONLY audit. No code modified, no commit, no push.
 **Source of truth:** Electron application (behavioral reference) + backend route/service code + web UI.
 
+> **Resolution note (CHG3-016, 2026-12-03):** The Razorpay gateway path described in
+> this historical audit has been removed from the codebase. Payments are now manual entry
+> plus direct UPI/VPA with accountant verification; see `docs/PAYMENTS_AND_VERIFICATION.md`.
+> Statements below that list Razorpay as READY or as a dependency are historical and no
+> longer reflect the shipped architecture.
+
 ---
 
 ## 1. Executive verdict

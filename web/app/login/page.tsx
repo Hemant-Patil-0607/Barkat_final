@@ -9,6 +9,18 @@ import { apiClient, isCloudMode } from '@/services/apiClient'
 
 const { Title, Text } = Typography
 
+const emailRule = {
+  validator: (_: unknown, value: unknown) => {
+    const email = String(value ?? '').trim()
+    if (!email) return Promise.resolve()
+    // Accept the documented local development domain (for example,
+    // admin@barkat.local) as well as ordinary email addresses.
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+      ? Promise.resolve()
+      : Promise.reject(new Error('Enter a valid email'))
+  },
+}
+
 export default function LoginPage() {
   const { login } = useAuth()
   const router = useRouter()
@@ -61,7 +73,7 @@ export default function LoginPage() {
             <Title level={3} style={{ margin: 0, color: '#2D7A5E' }}>Barkat</Title>
             <Alert
               type="error"
-              message="Cloud mode not configured"
+              title="Cloud mode not configured"
               description="Set NEXT_PUBLIC_API_URL in your environment or configure barkat_api_url in localStorage to enable cloud login. The browser application requires a configured API endpoint."
               showIcon
               style={{ textAlign: 'left' }}
@@ -99,7 +111,7 @@ export default function LoginPage() {
               name="email"
               rules={[
                 { required: true, message: 'Email is required' },
-                { type: 'email', message: 'Enter a valid email' },
+                emailRule,
               ]}
             >
               <Input prefix={<MailOutlined />} placeholder="Email address" size="large" autoFocus />
@@ -129,7 +141,7 @@ export default function LoginPage() {
             {forgotResult && (
               <Alert
                 type={forgotResult.type}
-                message={forgotResult.message}
+                title={forgotResult.message}
                 showIcon
                 closable
                 onClose={() => setForgotResult(null)}
@@ -146,7 +158,7 @@ export default function LoginPage() {
                 name="email"
                 rules={[
                   { required: true, message: 'Email is required' },
-                  { type: 'email', message: 'Enter a valid email' },
+                  emailRule,
                 ]}
               >
                 <Input prefix={<MailOutlined />} placeholder="Enter your email address" size="large" autoFocus />

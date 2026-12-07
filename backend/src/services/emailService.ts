@@ -1,11 +1,8 @@
 /**
  * Email service (CHG3-012) — provider-independent abstraction.
  *
- * No email provider is configured in this repository (no SMTP/API library,
- * no provider credentials, no provider decision in project docs). The only
- * supported driver is `log`, which records delivery intent WITHOUT the reset
- * token. Any other EMAIL_PROVIDER value fails closed with a clear error
- * instead of silently selecting an unapproved provider.
+ * Provider-independent email delivery. The supported production driver is
+ * Resend over HTTPS; `log` remains an explicit local-development driver.
  *
  * Security rules enforced here:
  * - reset tokens never appear in logs, errors, or analytics
@@ -23,6 +20,21 @@ export interface PasswordResetEmail {
 export interface EmailSendResult {
   sent: boolean
   provider: string
+}
+
+async function sendWithResend(email: PasswordResetEmail, from: string): Promise<void> {
+  const apiKey = process.env.RESEND_API_KEY
+  if (!apiKey) throw new Error('RESEND_API_KEY is required when EMAIL_PROVIDER=resend')
+  const { subject, text, html } = renderPasswordResetEmail(email.resetUrl, email.expiresMinutes)
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from, to: [email.to], subject, text, html }),
+  })
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '')
+    throw new Error(`Email provider rejected delivery (${response.status})${detail ? `: ${detail.slice(0, 200)}` : ''}`)
+  }
 }
 
 function escapeHtml(s: string): string {
@@ -71,9 +83,9 @@ export function getEmailProvider(): string {
 /** Validate email configuration without sending. Throws on misconfiguration. */
 export function validateEmailConfig(): { provider: string; from: string } {
   const provider = getEmailProvider()
-  if (provider !== 'log') {
+  if (provider !== 'log' && provider !== 'resend') {
     throw new Error(
-      `Unsupported EMAIL_PROVIDER "${provider}". No email provider is approved for this project yet; use "log".`,
+      `Unsupported EMAIL_PROVIDER "${provider}". Supported providers: "resend" or "log".`,
     )
   }
   const from = (process.env.EMAIL_FROM ?? 'no-reply@localhost').trim()
@@ -84,6 +96,7 @@ export async function sendPasswordResetEmail(email: PasswordResetEmail): Promise
   const { provider, from } = validateEmailConfig()
   const { subject } = renderPasswordResetEmail(email.resetUrl, email.expiresMinutes)
   // Log driver: delivery intent only. The reset URL (and token) MUST NOT be logged.
-  logger.info({ to: email.to, subject, from, provider, expiresMinutes: email.expiresMinutes }, 'password reset email queued')
+  if (provider === 'resend') await sendWithResend(email, from)
+  logger.info({ to: email.to, subject, from, provider, expiresMinutes: email.expiresMinutes }, 'password reset email delivered')
   return { sent: true, provider }
 }

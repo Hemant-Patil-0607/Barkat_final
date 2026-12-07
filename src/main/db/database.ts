@@ -4,7 +4,7 @@ import path from 'path'
 import { schema } from './schema'
 import { getUserDataPath, isPackagedApp } from '../utils/runtimePaths'
 
-class DatabaseService {
+export class DatabaseService {
   private db: Database.Database
   private readonly dbPath: string
 
@@ -131,7 +131,7 @@ class DatabaseService {
       
       // Test basic query
       try {
-        const testQuery = this.db.prepare('SELECT COUNT(*) as count FROM sqlite_master WHERE type="table"').get()
+        const testQuery = this.db.prepare(`SELECT COUNT(*) as count FROM sqlite_master WHERE type='table'`).get()
         this.debug('[DATABASE] Test query result:', testQuery)
       } catch (testError) {
         this.debug('[DATABASE] Test query failed:', testError)

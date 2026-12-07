@@ -5,6 +5,7 @@ import * as letterService from '../services/letterService'
 import * as pdfService from '../services/pdfService'
 import * as zipExportService from '../services/zipExportService'
 import { prisma } from '../db/prisma'
+import { normalizeMoney } from '../utils/money'
 
 const router = Router()
 router.use(authenticate)
@@ -167,11 +168,11 @@ router.post('/detailed-calculation', requirePermission('letters:read'), async (r
       return res.status(403).json({ error: 'Access denied', code: 'FORBIDDEN' })
     }
 
-    const unit = await require('../db/prisma').prisma.unit.findUnique({ where: { id: uid } })
+    const unit = await prisma.unit.findUnique({ where: { id: uid } })
     if (!unit) return res.status(404).json({ error: 'Unit not found' })
     if (unit.projectId !== pid) return res.status(404).json({ error: 'Unit not found' })
 
-    const rate = await require('../db/prisma').prisma.maintenanceRate.findFirst({
+    const rate = await prisma.maintenanceRate.findFirst({
       where: { projectId: pid, financialYear: fy, OR: [{ unitType: unit.unitType }, { unitType: 'All' }] },
     })
     if (!rate) return res.status(404).json({ error: 'Rate not found for this FY/unit type' })
@@ -182,7 +183,7 @@ router.post('/detailed-calculation', requirePermission('letters:read'), async (r
     // solar, cable and GST are not part of the detailed current-charges block —
     // GST arrives via add-ons). amount_payable_after_due equals the grand total
     // (no extra arrears penalty is added on top).
-    const existingLetter = await require('../db/prisma').prisma.maintenanceLetter.findUnique({
+    const existingLetter = await prisma.maintenanceLetter.findUnique({
       where: { unitId_financialYear: { unitId: uid, financialYear: fy } },
       include: { addOns: { orderBy: { id: 'asc' } } },
     })
@@ -198,7 +199,7 @@ router.post('/detailed-calculation', requirePermission('letters:read'), async (r
     const storedSnapshotPenalty = Number(existingLetter.snapshotPenaltyPercentage ?? 0)
     const storedSnapshotDiscount = Number(existingLetter.snapshotDiscountPercentage ?? 0)
 
-    const chargesConfig = await require('../db/prisma').prisma.projectChargesConfig.findUnique({ where: { projectId: pid } })
+    const chargesConfig = await prisma.projectChargesConfig.findUnique({ where: { projectId: pid } })
     const penaltyPct = storedSnapshotPenalty > 0
       ? storedSnapshotPenalty
       : Number(chargesConfig?.penaltyPercentage ?? rate.penaltyPercentage ?? 0)
@@ -209,23 +210,20 @@ router.post('/detailed-calculation', requirePermission('letters:read'), async (r
 
     const ratePerSqft = storedSnapshotRate > 0
       ? storedSnapshotRate
-      : (unit.areaSqft > 0 ? storedBaseAmount / Number(unit.areaSqft) : Number(rate.ratePerSqft))
+      : (Number(unit.areaSqft) > 0 ? storedBaseAmount / Number(unit.areaSqft) : Number(rate.ratePerSqft))
 
     // Arrears from previous FY letters (mirror of Electron's
     // calculateArrearsBreakdownForCurrentFinancialYear + stored-vs-computed
     // selection from generateDetailedLetter).
-    const { normalizeMoney } = require('../utils/money') as typeof import('../utils/money')
-    const { getArrearsBreakdownEntries, getSourceArrearsHistoryEntries } =
-      require('../services/letterService') as typeof import('../services/letterService')
     const unitType = unit.unitType as string | undefined
-    const computedBreakdown = await getArrearsBreakdownEntries({
+const computedBreakdown = await letterService.getArrearsBreakdownEntries({
       projectId: pid,
       unitId: uid,
       targetFinancialYear: fy,
       unitType,
       fallbackPenalty: Number(chargesConfig?.penaltyPercentage ?? 0),
     })
-    const sourceArrearsHistory = await getSourceArrearsHistoryEntries({
+const sourceArrearsHistory = await letterService.getSourceArrearsHistoryEntries({
       projectId: pid,
       unitId: uid,
       targetFinancialYear: fy,
@@ -292,11 +290,10 @@ router.post('/detailed-calculation', requirePermission('letters:read'), async (r
   } catch (e) { next(e) }
 })
 
-// All add-ons (global)
-router.get('/addons/all', requirePermission('letters:read'), async (_req, res, next) => {
+// All add-ons — PRA-5 (readiness audit): scoped to the caller's projects.
+router.get('/addons/all', requirePermission('letters:read'), async (req, res, next) => {
   try {
-    const { prisma } = require('../db/prisma')
-    const addOns = await prisma.addOn.findMany()
+      const addOns = await prisma.addOn.findMany({ where: letterService.buildAddOnScopeWhere(req.user!.projectIds) as never })
     res.json(addOns.map((a: Record<string, unknown>) => ({
       id: a.id,
       addon_name: a.addonName,

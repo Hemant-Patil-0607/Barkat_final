@@ -118,6 +118,7 @@ interface MaintenanceLetter {
   // D10: cloud API nests the joined unit/project (Prisma include)
   unit?: { unit_number?: string; owner_name?: string; sector_code?: string; unit_type?: string } | null
   project?: { name?: string } | null
+  contact_number?: string
   add_ons?: LetterAddOn[]
 }
 
@@ -162,11 +163,12 @@ function snakeToCamelKeys(obj: any): any {
 function flattenLetterUnit(letter: MaintenanceLetter): MaintenanceLetter {
   const out: MaintenanceLetter = { ...letter }
   if (out.unit && typeof out.unit === 'object') {
-    const nestedUnit = out.unit as { unit_number?: string; owner_name?: string; sector_code?: string; unit_type?: string }
+    const nestedUnit = out.unit as { unit_number?: string; owner_name?: string; sector_code?: string; unit_type?: string; contact_number?: string }
     out.unit_number = out.unit_number ?? nestedUnit.unit_number ?? undefined
     out.owner_name = out.owner_name ?? nestedUnit.owner_name ?? undefined
     out.sector_code = out.sector_code ?? nestedUnit.sector_code ?? undefined
     out.unit_type = out.unit_type ?? nestedUnit.unit_type ?? undefined
+    out.contact_number = out.contact_number ?? nestedUnit.contact_number ?? undefined
   }
   if (out.project && typeof out.project === 'object') {
     const nestedProject = out.project as { name?: string }
@@ -182,9 +184,10 @@ function flattenLetterUnit(letter: MaintenanceLetter): MaintenanceLetter {
 function flattenPaymentUnit(payment: Payment): Payment {
   const out: Payment = { ...payment }
   if (out.unit && typeof out.unit === 'object') {
-    const nestedUnit = out.unit as { unit_number?: string; owner_name?: string }
+    const nestedUnit = out.unit as { unit_number?: string; owner_name?: string; contact_number?: string }
     out.unit_number = out.unit_number ?? nestedUnit.unit_number ?? undefined
     out.owner_name = out.owner_name ?? nestedUnit.owner_name ?? undefined
+    out.contact_number = out.contact_number ?? nestedUnit.contact_number ?? undefined
   }
   if (out.receipt && typeof out.receipt === 'object') {
     const nestedReceipt = out.receipt as { receipt_number?: string }
@@ -235,6 +238,7 @@ interface Payment {
   // D13: cloud API nests the joined unit/receipt (Prisma include)
   unit?: { unit_number?: string; owner_name?: string } | null
   receipt?: { receipt_number?: string } | null
+  contact_number?: string
 }
 
 interface ProjectSectorPaymentConfig {
@@ -283,6 +287,101 @@ interface FinancialReportSummary {
 // Cloud API methods — call backend HTTP endpoints.
 // Responses are normalized camelCase → snake_case by apiClient.
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// PRA-W1 (readiness audit): cloud batch-task runner.
+// The Electron bridge ran batch PDF/bulk-receipt jobs on a local worker
+// process. The stub below previously returned taskId '' and a permanent
+// 'not_supported' status, so the progress modal hung forever (P0).
+// In the web product the equivalent capability is the server-side ZIP export
+// (C-3): freshly rendered PDFs, project-scoped and money-state verified
+// server-side, delivered as ONE browser download. This runner executes the
+// task immediately and emits the same progress/complete/error/cancel event
+// contract the modals already consume.
+// ---------------------------------------------------------------------------
+
+interface WorkerTaskEvent {
+  taskId: string
+  type: 'progress' | 'complete' | 'error' | 'cancel'
+  current?: number
+  total?: number
+  error?: { message: string }
+  data?: { currentItem?: { id: number; unit_number?: string; owner_name?: string }; result?: { generated: number; failed: number; files: string[]; errors?: string[] } }
+}
+
+const workerListeners = new Set<(event: WorkerTaskEvent) => void>()
+const activeWorkerTasks = new Map<string, { cancelled: boolean; abort: AbortController }>()
+
+function emitWorkerEvent(event: WorkerTaskEvent): void {
+  for (const listener of [...workerListeners]) listener(event)
+}
+
+/** Server-side ZIP render for a batch job; returns (filename, blob). */
+async function renderBatchZip(
+  mode: 'letters' | 'receipts',
+  ids: number[],
+  signal: AbortSignal
+): Promise<{ filename: string; blob: Blob }> {
+  const stamp = new Date().toISOString().slice(0, 10)
+  if (mode === 'letters') {
+    const blob = await apiClient.fetchPdf(`/api/letters/export-zip?ids=${ids.join(',')}`, signal)
+    return { filename: `maintenance_letters_${stamp}.zip`, blob }
+  }
+  const blob = await apiClient.fetchPdf(`/api/payments/export-receipts-zip?ids=${ids.join(',')}`, signal)
+  return { filename: `receipts_${stamp}.zip`, blob }
+}
+
+async function runCloudBatchTask(taskId: string, data: Record<string, unknown>): Promise<void> {
+  const task = activeWorkerTasks.get(taskId)
+  if (!task) return
+  const { abort, cancelled } = task
+
+  const mode = (data.mode === 'receipts' || data.mode === 'letters') ? data.mode as 'letters' | 'receipts' : null
+  const rawIds = mode === 'receipts' ? data.paymentIds : data.letterIds
+  const ids = Array.isArray(rawIds) ? rawIds.map(Number).filter((n) => Number.isFinite(n)) : []
+  const total = ids.length
+
+  if (!mode || total === 0) {
+    activeWorkerTasks.delete(taskId)
+    emitWorkerEvent({
+      taskId,
+      type: 'error',
+      error: { message: mode ? 'No items selected for the batch job' : 'This batch task is not available in the web app' },
+    })
+    return
+  }
+
+  emitWorkerEvent({ taskId, type: 'progress', current: 0, total })
+
+  try {
+    const { filename, blob } = await renderBatchZip(mode, ids, abort.signal)
+    if (cancelled) return
+    emitWorkerEvent({ taskId, type: 'progress', current: total, total })
+    downloadFileBlob(blob, filename, 'application/zip')
+    if (cancelled) return
+    activeWorkerTasks.delete(taskId)
+    // The server streams the whole ZIP or fails closed (HTTP error) — there is
+    // no partial success surface, so report every requested item as rendered.
+    emitWorkerEvent({
+      taskId,
+      type: 'complete',
+      current: total,
+      total,
+      data: { result: { generated: total, failed: 0, files: [filename], errors: [] } },
+    })
+  } catch (err: unknown) {
+    activeWorkerTasks.delete(taskId)
+    if (cancelled || (err instanceof DOMException && err.name === 'AbortError')) {
+      emitWorkerEvent({ taskId, type: 'cancel' })
+      return
+    }
+    emitWorkerEvent({
+      taskId,
+      type: 'error',
+      error: { message: err instanceof Error ? err.message : 'Batch generation failed' },
+    })
+  }
+}
 
 const cloud = {
   projects: {
@@ -458,6 +557,14 @@ const cloud = {
       const stamp = new Date().toISOString().slice(0, 10)
       return downloadFileBlob(blob, `receipts_${stamp}.zip`, 'application/zip')
     },
+    // CHG3-016: accountant verification lifecycle for manual + direct-UPI payments.
+    getPending: async (projectId?: number) =>
+      ((await apiClient.get<Payment[]>(`/api/payments/pending${buildQuery({ projectId })}`)).map(flattenPaymentUnit)),
+    verify: async (id: number) => flattenPaymentUnit(await apiClient.post<Payment>(`/api/payments/${id}/verify`, {})),
+    reject: (id: number, reason: string) =>
+      apiClient.post<Payment>(`/api/payments/${id}/reject`, { reason }),
+    reverse: (id: number, reason: string) =>
+      apiClient.post<Payment>(`/api/payments/${id}/reverse`, { reason }),
   },
 
   reports: {
@@ -552,6 +659,56 @@ const cloud = {
       apiClient.put<{ key: string; value: string | null }>(`/api/settings/${key}`, { value }),
     delete: (key: string) =>
       apiClient.del<{ success: boolean }>(`/api/settings/${key}`),
+  },
+
+  whatsapp: {
+    sendLetter: (payload: { projectId: number; unitId: number; letterId: number; recipientPhone: string; pdfUrl?: string }) =>
+      apiClient.post<Record<string, unknown>>('/api/whatsapp/letter', payload),
+    sendPaymentLink: (payload: { projectId: number; unitId: number; letterId?: number; recipientPhone: string; paymentUrl: string; amount: number; dueDate?: string }) =>
+      apiClient.post<Record<string, unknown>>('/api/whatsapp/payment-link', payload),
+    sendReceipt: (payload: { projectId: number; unitId: number; paymentId: number; recipientPhone: string; pdfUrl?: string; receiptNumber?: string }) =>
+      apiClient.post<Record<string, unknown>>('/api/whatsapp/receipt', payload),
+    listLogs: (params?: { projectId?: number; status?: string; recipient?: string; letterId?: number; paymentId?: number }) => {
+      const query = new URLSearchParams()
+      if (params?.projectId) query.set('projectId', String(params.projectId))
+      if (params?.status) query.set('status', params.status)
+      if (params?.recipient) query.set('recipient', params.recipient)
+      if (params?.letterId) query.set('letterId', String(params.letterId))
+      if (params?.paymentId) query.set('paymentId', String(params.paymentId))
+      return apiClient.get<Array<Record<string, unknown>>>(`/api/whatsapp/logs${query.toString() ? `?${query}` : ''}`)
+    },
+    retry: (id: string) => apiClient.post<Record<string, unknown>>(`/api/whatsapp/logs/${id}/retry`, {}),
+  },
+  paymentLinks: {
+    create: (payload: { projectId: number; unitId: number; letterId: number; expiresInDays?: number }) =>
+      apiClient.post<{ paymentUrl: string; link: { token: string; amount: number } }>('/api/payment-links', payload),
+    cancel: (id: string) =>
+      apiClient.del<Record<string, unknown>>(`/api/payment-links/${id}`),
+  },
+  // CHG3-016: per-society direct UPI/VPA configuration (manual + direct UPI only).
+  paymentConfig: {
+    get: (projectId: number) =>
+      apiClient.get<{
+        config: {
+          upiId?: string | null
+          payeeName?: string | null
+          bankDescription?: string | null
+          instructions?: string | null
+          isActive?: boolean
+        } | null
+        is_configured: boolean
+        upi_uri: string | null
+        qr_data_url: string | null
+        instructions: string | null
+        bank_description: string | null
+      }>(`/api/payments/payment-config/${projectId}`),
+    update: (projectId: number, data: {
+      upiId?: string | null
+      payeeName?: string | null
+      bankDescription?: string | null
+      instructions?: string | null
+      isActive?: boolean
+    }) => apiClient.put<Record<string, unknown>>(`/api/payments/payment-config/${projectId}`, data),
   },
 
   backup: {
@@ -679,11 +836,31 @@ const cloud = {
   },
 
   worker: {
-    enqueueTask: async (_taskType: string, _data: Record<string, unknown>) =>
-      ({ taskId: '' }),
-    getStatus: async (_taskId: string) => ({ status: 'not_supported' }),
-    cancel: async (_taskId: string) => { /* no-op */ },
-    onProgress: (_callback: (event: unknown) => void): (() => void) => () => { /* no-op */ },
+    // PRA-W1: real cloud batch runner (see runCloudBatchTask above) — executes
+    // immediately over the server ZIP export and drives the progress modal
+    // through the same event contract as the Electron worker.
+    enqueueTask: (taskType: string, data: Record<string, unknown>) => {
+      if (taskType !== 'batch-pdf') {
+        return { taskId: '' }
+      }
+      const taskId = `task_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+      activeWorkerTasks.set(taskId, { cancelled: false, abort: new AbortController() })
+      void runCloudBatchTask(taskId, data)
+      return { taskId }
+    },
+    getStatus: async (taskId: string) =>
+      activeWorkerTasks.has(taskId) ? ({ status: 'running' as const }) : ({ status: 'not_supported' as const }),
+    cancel: (taskId: string) => {
+      const task = activeWorkerTasks.get(taskId)
+      if (task) {
+        task.cancelled = true
+        task.abort.abort()
+      }
+    },
+    onProgress: (callback: (event: unknown) => void): (() => void) => {
+      workerListeners.add(callback)
+      return () => workerListeners.delete(callback)
+    },
   },
 
   logging: {
@@ -704,6 +881,9 @@ export const apiBridge = {
   payments: cloud.payments,
   reports: cloud.reports,
   settings: cloud.settings,
+  whatsapp: cloud.whatsapp,
+  paymentLinks: cloud.paymentLinks,
+  paymentConfig: cloud.paymentConfig,
   backup: cloud.backup,
   batch: cloud.batch,
   detailedLetters: cloud.detailedLetters,

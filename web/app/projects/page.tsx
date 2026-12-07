@@ -1205,6 +1205,9 @@ function ProjectsPageContent() {
       <Modal
         title={editingProject ? 'Edit project' : 'Add project'}
         open={isModalOpen}
+        // antd FAQ: pre-render modal children so `form` stays connected
+        // from page mount (silences the "useForm not connected" warning).
+        forceRender
         onOk={handleModalOk}
         // PRA-W10 (readiness audit): OK shows the in-flight state for the
         // project + sector-config save chain so a double-click cannot

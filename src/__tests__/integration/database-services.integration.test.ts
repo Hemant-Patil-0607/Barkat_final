@@ -1,634 +1,233 @@
 /**
- * Integration tests for Database Services interactions
- * Tests data flow, service communication, and module interactions
+ * Cross-service integration tests over a real SQLite database.
+ *
+ * The previous version stubbed better-sqlite3 with an object that had no
+ * transaction/function/pragma methods, so the suite never executed. These tests
+ * seed real projects/units/payments and assert the persisted results.
  */
+
+import fs from 'fs'
+import path from 'path'
+
+const TEST_DATA_DIR = path.join(process.cwd(), '.test-db-services', String(Date.now()))
+process.env.BARKAT_DB_PATH = path.join(TEST_DATA_DIR, 'barkat.test.db')
+process.env.BARKAT_USER_DATA_PATH = TEST_DATA_DIR
+
+jest.mock('electron', () => ({
+  app: {
+    getPath: jest.fn().mockReturnValue(TEST_DATA_DIR),
+    isPackaged: false,
+    getVersion: jest.fn().mockReturnValue('1.1.0')
+  },
+  ipcMain: { handle: jest.fn(), on: jest.fn() },
+  shell: { openPath: jest.fn(), showItemInFolder: jest.fn() },
+  dialog: { showMessageBox: jest.fn().mockResolvedValue({ response: 1 }) },
+  BrowserWindow: { getAllWindows: jest.fn(() => []) }
+}))
 
 import { dbService } from '../../main/db/database'
 import { projectService } from '../../main/services/ProjectService'
 import { unitService } from '../../main/services/UnitService'
 import { paymentService } from '../../main/services/PaymentService'
 
-// Mock better-sqlite3
-jest.mock('better-sqlite3', () => ({
-  Database: jest.fn().mockImplementation(() => ({
-    prepare: jest.fn().mockReturnValue({
-      run: jest.fn().mockReturnValue({ lastInsertRowid: 1 }),
-      all: jest.fn().mockReturnValue([]),
-      get: jest.fn().mockReturnValue(null)
-    }),
-    exec: jest.fn(),
-    close: jest.fn(),
-    pragma: jest.fn()
-  }))
-}))
+const createProject = (name: string): number =>
+  projectService.create({
+    name,
+    city: 'Ahmedabad',
+    status: 'Active',
+    template_type: 'standard',
+    import_profile_key: 'standard_normalized',
+    account_name: 'Barkat Welfare Fund',
+    bank_name: 'Test Bank',
+    account_no: '123456789012',
+    ifsc_code: 'TEST0001234',
+    branch: 'Main Branch'
+  } as any)
+
+const createUnit = (projectId: number, unitNumber: string): number =>
+  unitService.create({
+    project_id: projectId,
+    unit_number: unitNumber,
+    sector_code: 'A',
+    owner_name: 'Ravi Shah',
+    area_sqft: 1200,
+    unit_type: 'Bungalow',
+    status: 'Sold',
+    billing_address: '123 Billing Street',
+    resident_address: '123 Billing Street'
+  } as any)
 
 describe('Database Services Integration Tests', () => {
-  beforeEach(() => {
-    jest.clearAllMocks()
+  beforeAll(() => {
+    if (!fs.existsSync(TEST_DATA_DIR)) {
+      fs.mkdirSync(TEST_DATA_DIR, { recursive: true })
+    }
   })
 
-  afterEach(() => {
-    jest.restoreAllMocks()
+  afterAll(() => {
+    dbService.close()
+    if (fs.existsSync(TEST_DATA_DIR)) {
+      fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true })
+    }
   })
 
-  describe('Service Interdependency Integration', () => {
-    test('should handle project-unit-payment workflow', () => {
-      // Create project
-      const projectId = projectService.create({
-        name: 'Integration Test Society',
-        address: '123 Test Street',
-        city: 'Test City',
-        state: 'Test State',
-        pincode: '123456',
-        status: 'active',
-        account_name: 'Test Account',
-        bank_name: 'Test Bank',
-        account_no: '1234567890',
-        ifsc_code: 'TEST123',
-        branch: 'Test Branch'
-      })
+  describe('Service interdependency', () => {
+    test('persists a project -> unit -> payment chain', () => {
+      const projectId = createProject('Chain Project')
+      const unitId = createUnit(projectId, 'CHAIN-1')
 
-      // Create unit
-      const unitId = unitService.create({
-        project_id: projectId,
-        unit_number: 'A-001',
-        sector_code: 'A',
-        owner_name: 'John Doe',
-        area_sqft: 1200,
-        unit_type: 'flat',
-        contact_number: '9876543210',
-        email: 'john@example.com',
-        status: 'active',
-        penalty: 500
-      })
-
-      // Create payment
       const paymentId = paymentService.create({
         project_id: projectId,
         unit_id: unitId,
-        payment_date: '2024-03-18',
-        payment_amount: 5000,
-        payment_mode: 'transfer',
-        remarks: 'Integration test payment'
-      })
+        payment_date: '2025-05-01',
+        payment_amount: 1500,
+        payment_mode: 'UPI',
+        financial_year: '2025-26',
+        payment_status: 'Received'
+      } as any)
 
-      // Verify complete workflow
-      expect(projectId).toBe(1)
-      expect(unitId).toBe(1)
-      expect(paymentId).toBe(1)
-
-      // Verify data relationships
-      const project = projectService.getById(projectId)
-      const units = unitService.getByProject(projectId)
-      const payments = paymentService.getByProject(projectId)
-
-      expect(project).toBeDefined()
-      expect(units).toHaveLength(1)
-      expect(payments).toHaveLength(1)
-
-      expect(units[0].project_id).toBe(projectId)
-      expect(payments[0].project_id).toBe(projectId)
-      expect(payments[0].unit_id).toBe(unitId)
+      expect(paymentId).toBeGreaterThan(0)
+      expect(projectService.getById(projectId)?.name).toBe('Chain Project')
+      expect(unitService.getByProject(projectId).map((u) => u.unit_number)).toEqual(['CHAIN-1'])
+      expect(paymentService.getByProject(projectId).map((p) => p.id)).toContain(paymentId)
     })
 
-    test('should handle cascading delete operations', () => {
-      // Create project with multiple units and payments
-      const projectId = projectService.create({
-        name: 'Cascade Test Society',
-        address: '123 Test Street',
-        city: 'Test City',
-        state: 'Test State',
-        pincode: '123456',
-        status: 'active',
-        account_name: 'Test Account',
-        bank_name: 'Test Bank',
-        account_no: '1234567890',
-        ifsc_code: 'TEST123',
-        branch: 'Test Branch'
-      })
+    test('deleting a project cascades to its units and payments', () => {
+      const projectId = createProject('Cascade Project')
+      const unitId = createUnit(projectId, 'CASCADE-1')
 
-      // Create multiple units
-      const unitIds = []
-      for (let i = 1; i <= 3; i++) {
-        const unitId = unitService.create({
+      paymentService.create({
+        project_id: projectId,
+        unit_id: unitId,
+        payment_date: '2025-05-02',
+        payment_amount: 500,
+        payment_mode: 'Cheque',
+        financial_year: '2025-26',
+        payment_status: 'Received'
+      } as any)
+
+      expect(projectService.delete(projectId)).toBe(true)
+      expect(unitService.getByProject(projectId)).toEqual([])
+      expect(paymentService.getByProject(projectId)).toEqual([])
+    })
+
+    test('rejects a unit that references a missing project', () => {
+      expect(() => createUnit(999999, 'GHOST-1')).toThrow()
+    })
+  })
+
+  describe('Bulk operations', () => {
+    test('bulk creates units and bulk deletes them', () => {
+      const projectId = createProject('Bulk Units Project')
+      const created = unitService.bulkCreate([
+        {
           project_id: projectId,
-          unit_number: `A-00${i}`,
-          sector_code: 'A',
-          owner_name: `Owner ${i}`,
-          area_sqft: 1200,
-          unit_type: 'flat',
-          contact_number: '9876543210',
-          email: `owner${i}@example.com`,
-          status: 'active',
-          penalty: 500
-        })
-        unitIds.push(unitId)
-      }
+          unit_number: 'BULK-1',
+          owner_name: 'Owner One',
+          area_sqft: 100,
+          unit_type: 'Plot',
+          status: 'Sold'
+        },
+        {
+          project_id: projectId,
+          unit_number: 'BULK-2',
+          owner_name: 'Owner Two',
+          area_sqft: 200,
+          unit_type: 'Plot',
+          status: 'Sold'
+        }
+      ] as any)
+      expect(created).toBe(true)
 
-      // Create payments
-      unitIds.forEach((unitId, index) => {
+      const units = unitService.getByProject(projectId)
+      expect(units.map((u) => u.unit_number).sort()).toEqual(['BULK-1', 'BULK-2'])
+
+      expect(unitService.bulkDelete(units.map((u) => u.id!) as number[])).toBe(true)
+      expect(unitService.getByProject(projectId)).toEqual([])
+    })
+
+    test('bulk creates payments and reports created/failed counts', () => {
+      const projectId = createProject('Bulk Payments Project')
+      const unitId = createUnit(projectId, 'BULKPAY-1')
+
+      const result = paymentService.createBulk([
+        {
+          project_id: projectId,
+          unit_id: unitId,
+          payment_date: '2025-06-01',
+          payment_amount: 100,
+          payment_mode: 'Cash',
+          financial_year: '2025-26',
+          payment_status: 'Received'
+        },
+        {
+          project_id: projectId,
+          unit_id: unitId,
+          payment_date: '2025-06-02',
+          payment_amount: 200,
+          payment_mode: 'Cash',
+          financial_year: '2025-26',
+          payment_status: 'Received'
+        }
+      ] as any)
+
+      expect(result.successful).toBe(2)
+      expect(result.failed).toBe(0)
+      expect(paymentService.getByProject(projectId)).toHaveLength(2)
+    })
+  })
+
+  describe('Data consistency', () => {
+    test('aggregates payments per project through the database', () => {
+      const projectId = createProject('Aggregate Project')
+      const unitId = createUnit(projectId, 'AGG-1')
+
+      for (const amount of [100, 250, 650]) {
         paymentService.create({
           project_id: projectId,
           unit_id: unitId,
-          payment_date: '2024-03-18',
-          payment_amount: 5000 + (index * 100),
-          payment_mode: 'transfer',
-          remarks: `Payment ${index + 1}`
-        })
-      })
-
-      // Verify data exists before deletion
-      expect(unitService.getByProject(projectId)).toHaveLength(3)
-      expect(paymentService.getByProject(projectId)).toHaveLength(3)
-
-      // Delete project (should cascade delete related data)
-      const deleteResult = projectService.delete(projectId)
-      expect(deleteResult).toBe(true)
-
-      // Verify cascading deletion
-      expect(projectService.getById(projectId)).toBeUndefined()
-      expect(unitService.getByProject(projectId)).toHaveLength(0)
-      expect(paymentService.getByProject(projectId)).toHaveLength(0)
-    })
-  })
-
-  describe('Transaction Integration', () => {
-    test('should handle multi-service transaction success', () => {
-      const result = dbService.transaction(() => {
-        const projectId = projectService.create({
-          name: 'Transaction Test Society',
-          address: '123 Test Street',
-          city: 'Test City',
-          state: 'Test State',
-          pincode: '123456',
-          status: 'active',
-          account_name: 'Test Account',
-          bank_name: 'Test Bank',
-          account_no: '1234567890',
-          ifsc_code: 'TEST123',
-          branch: 'Test Branch'
-        })
-
-        const unitId = unitService.create({
-          project_id: projectId,
-          unit_number: 'A-001',
-          sector_code: 'A',
-          owner_name: 'John Doe',
-          area_sqft: 1200,
-          unit_type: 'flat',
-          contact_number: '9876543210',
-          email: 'john@example.com',
-          status: 'active',
-          penalty: 500
-        })
-
-        const paymentId = paymentService.create({
-          project_id: projectId,
-          unit_id: unitId,
-          payment_date: '2024-03-18',
-          payment_amount: 5000,
-          payment_mode: 'transfer',
-          remarks: 'Transaction test payment'
-        })
-
-        return { projectId, unitId, paymentId }
-      })
-
-      expect(result).toEqual({
-        projectId: 1,
-        unitId: 1,
-        paymentId: 1
-      })
-
-      // Verify all data was committed
-      expect(projectService.getById(1)).toBeDefined()
-      expect(unitService.getByProject(1)).toHaveLength(1)
-      expect(paymentService.getByProject(1)).toHaveLength(1)
-    })
-
-    test('should handle multi-service transaction rollback', () => {
-      // Mock database error on unit creation
-      const mockStmt = (dbService as any).db.prepare
-      const originalRun = mockStmt().run
-      let callCount = 0
-
-      mockStmt.mockReturnValue({
-        run: jest.fn().mockImplementation(() => {
-          callCount++
-          if (callCount === 2) { // Second call (unit creation)
-            throw new Error('NOT NULL constraint failed')
-          }
-          return originalRun()
-        }),
-        all: jest.fn().mockReturnValue([]),
-        get: jest.fn().mockReturnValue(null)
-      })
-
-      expect(() => {
-        dbService.transaction(() => {
-          projectService.create({
-            name: 'Rollback Test Society',
-            address: '123 Test Street',
-            city: 'Test City',
-            state: 'Test State',
-            pincode: '123456',
-            status: 'active',
-            account_name: 'Test Account',
-            bank_name: 'Test Bank',
-            account_no: '1234567890',
-            ifsc_code: 'TEST123',
-            branch: 'Test Branch'
-          })
-
-          unitService.create({
-            project_id: 1,
-            unit_number: '', // Invalid - will cause error
-            sector_code: 'A',
-            owner_name: 'John Doe',
-            area_sqft: 1200,
-            unit_type: 'flat',
-            contact_number: '9876543210',
-            email: 'john@example.com',
-            status: 'active',
-            penalty: 500
-          })
-        })
-      }).toThrow('NOT NULL constraint failed')
-
-      // Verify rollback - no data should exist
-      expect(projectService.getById(1)).toBeUndefined()
-      expect(unitService.getByProject(1)).toHaveLength(0)
-    })
-  })
-
-  describe('Data Consistency Integration', () => {
-    test('should maintain data consistency across services', () => {
-      // Create project
-      const projectId = projectService.create({
-        name: 'Consistency Test Society',
-        address: '123 Test Street',
-        city: 'Test City',
-        state: 'Test State',
-        pincode: '123456',
-        status: 'active',
-        account_name: 'Test Account',
-        bank_name: 'Test Bank',
-        account_no: '1234567890',
-        ifsc_code: 'TEST123',
-        branch: 'Test Branch'
-      })
-
-      // Create unit
-      const unitId = unitService.create({
-        project_id: projectId,
-        unit_number: 'A-001',
-        sector_code: 'A',
-        owner_name: 'John Doe',
-        area_sqft: 1200,
-        unit_type: 'flat',
-        contact_number: '9876543210',
-        email: 'john@example.com',
-        status: 'active',
-        penalty: 500
-      })
-
-      // Update project status
-      const updateResult = projectService.update(projectId, {
-        status: 'inactive'
-      })
-      expect(updateResult).toBe(true)
-
-      // Verify consistency
-      const updatedProject = projectService.getById(projectId)
-      const units = unitService.getByProject(projectId)
-
-      expect(updatedProject?.status).toBe('inactive')
-      expect(units).toHaveLength(1)
-      expect(units[0].project_id).toBe(projectId)
-    })
-
-    test('should handle concurrent data modifications', () => {
-      // Create project
-      const projectId = projectService.create({
-        name: 'Concurrent Test Society',
-        address: '123 Test Street',
-        city: 'Test City',
-        state: 'Test State',
-        pincode: '123456',
-        status: 'active',
-        account_name: 'Test Account',
-        bank_name: 'Test Bank',
-        account_no: '1234567890',
-        ifsc_code: 'TEST123',
-        branch: 'Test Branch'
-      })
-
-      // Create multiple units
-      const unitIds = []
-      for (let i = 1; i <= 5; i++) {
-        const unitId = unitService.create({
-          project_id: projectId,
-          unit_number: `A-00${i}`,
-          sector_code: 'A',
-          owner_name: `Owner ${i}`,
-          area_sqft: 1200,
-          unit_type: 'flat',
-          contact_number: '9876543210',
-          email: `owner${i}@example.com`,
-          status: 'active',
-          penalty: 500
-        })
-        unitIds.push(unitId)
+          payment_date: '2025-06-01',
+          payment_amount: amount,
+          payment_mode: 'Cash',
+          financial_year: '2025-26',
+          payment_status: 'Received'
+        } as any)
       }
 
-      // Update all units concurrently
-      const updateResults = unitIds.map((unitId, index) => {
-        return unitService.update(unitId, {
-          owner_name: `Updated Owner ${index + 1}`,
-          status: index % 2 === 0 ? 'inactive' : 'active'
-        })
-      })
+      const total = dbService.get<{ total: number }>(
+        'SELECT SUM(payment_amount) as total FROM payments WHERE project_id = ?',
+        [projectId]
+      )?.total
 
-      expect(updateResults.every(result => result === true)).toBe(true)
+      expect(total).toBe(1000)
+    })
 
-      // Verify all updates were applied
-      const updatedUnits = unitService.getByProject(projectId)
-      expect(updatedUnits).toHaveLength(5)
+    test('concurrent writes remain individually addressable', async () => {
+      const projectId = createProject('Concurrent Project')
 
-      updatedUnits.forEach((unit, index) => {
-        expect(unit.owner_name).toBe(`Updated Owner ${index + 1}`)
-        expect(unit.status).toBe(index % 2 === 0 ? 'inactive' : 'active')
-      })
+      const ids = await Promise.all(
+        Array.from({ length: 5 }, (_value, index) =>
+          Promise.resolve(createUnit(projectId, `CONC-${index}`))
+        )
+      )
+
+      expect(new Set(ids).size).toBe(5)
+      expect(unitService.getByProject(projectId)).toHaveLength(5)
     })
   })
 
-  describe('Performance Integration', () => {
-    test('should handle bulk operations efficiently', () => {
-      const startTime = Date.now()
-
-      // Create project
-      const projectId = projectService.create({
-        name: 'Bulk Test Society',
-        address: '123 Test Street',
-        city: 'Test City',
-        state: 'Test State',
-        pincode: '123456',
-        status: 'active',
-        account_name: 'Test Account',
-        bank_name: 'Test Bank',
-        account_no: '1234567890',
-        ifsc_code: 'TEST123',
-        branch: 'Test Branch'
-      })
-
-      // Create bulk units
-      const unitIds = []
-      for (let i = 1; i <= 100; i++) {
-        const unitId = unitService.create({
-          project_id: projectId,
-          unit_number: `A-${i.toString().padStart(3, '0')}`,
-          sector_code: 'A',
-          owner_name: `Owner ${i}`,
-          area_sqft: 1200,
-          unit_type: 'flat',
-          contact_number: '9876543210',
-          email: `owner${i}@example.com`,
-          status: 'active',
-          penalty: 500
-        })
-        unitIds.push(unitId)
-      }
-
-      // Create bulk payments
-      unitIds.forEach((unitId, index) => {
-        paymentService.create({
-          project_id: projectId,
-          unit_id: unitId,
-          payment_date: '2024-03-18',
-          payment_amount: 5000,
-          payment_mode: 'transfer',
-          remarks: `Bulk payment ${index + 1}`
-        })
-      })
-
-      const endTime = Date.now()
-      const duration = endTime - startTime
-
-      expect(duration).toBeLessThan(2000) // Should complete within 2 seconds
-      expect(unitIds).toHaveLength(100)
-
-      // Verify data integrity
-      const units = unitService.getByProject(projectId)
-      const payments = paymentService.getByProject(projectId)
-
-      expect(units).toHaveLength(100)
-      expect(payments).toHaveLength(100)
+  describe('Error handling', () => {
+    test('does not surface a non-existent unit', () => {
+      expect(unitService.getAll().some((unit) => unit.id === 999999)).toBe(false)
+      expect(dbService.get('SELECT id FROM units WHERE id = ?', [999999])).toBeUndefined()
     })
 
-    test('should handle large dataset queries efficiently', () => {
-      // Create large dataset
-      const projectIds = []
-      for (let i = 1; i <= 50; i++) {
-        const projectId = projectService.create({
-          name: `Large Test Project ${i}`,
-          address: `${i} Test Street`,
-          city: 'Test City',
-          state: 'Test State',
-          pincode: '123456',
-          status: 'active',
-          account_name: 'Test Account',
-          bank_name: 'Test Bank',
-          account_no: '1234567890',
-          ifsc_code: 'TEST123',
-          branch: 'Test Branch'
-        })
-        projectIds.push(projectId)
-      }
-
-      const startTime = Date.now()
-      const allProjects = projectService.getAll()
-      const endTime = Date.now()
-
-      expect(allProjects).toHaveLength(50)
-      expect(endTime - startTime).toBeLessThan(500) // Should complete within 500ms
-    })
-  })
-
-  describe('Error Handling Integration', () => {
-    test('should handle foreign key constraint violations', () => {
-      // Try to create unit with non-existent project
-      expect(() => {
-        unitService.create({
-          project_id: 999, // Non-existent project
-          unit_number: 'A-001',
-          sector_code: 'A',
-          owner_name: 'John Doe',
-          area_sqft: 1200,
-          unit_type: 'flat',
-          contact_number: '9876543210',
-          email: 'john@example.com',
-          status: 'active',
-          penalty: 500
-        })
-      }).toThrow()
+    test('reports a non-existent project as undefined', () => {
+      expect(projectService.getById(999999)).toBeUndefined()
     })
 
-    test('should handle unique constraint violations', () => {
-      // Create project
-      const projectId = projectService.create({
-        name: 'Unique Test Society',
-        address: '123 Test Street',
-        city: 'Test City',
-        state: 'Test State',
-        pincode: '123456',
-        status: 'active',
-        account_name: 'Test Account',
-        bank_name: 'Test Bank',
-        account_no: '1234567890',
-        ifsc_code: 'TEST123',
-        branch: 'Test Branch'
-      })
-
-      // Try to create another project with same name
-      expect(() => {
-        projectService.create({
-          name: 'Unique Test Society', // Duplicate name
-          address: '456 Test Street',
-          city: 'Test City',
-          state: 'Test State',
-          pincode: '123456',
-          status: 'active',
-          account_name: 'Test Account',
-          bank_name: 'Test Bank',
-          account_no: '1234567890',
-          ifsc_code: 'TEST123',
-          branch: 'Test Branch'
-        })
-      }).toThrow()
-    })
-
-    test('should handle check constraint violations', () => {
-      // Try to create project with invalid pincode
-      expect(() => {
-        projectService.create({
-          name: 'Constraint Test Society',
-          address: '123 Test Street',
-          city: 'Test City',
-          state: 'Test State',
-          pincode: 'invalid', // Invalid pincode format
-          status: 'active',
-          account_name: 'Test Account',
-          bank_name: 'Test Bank',
-          account_no: '1234567890',
-          ifsc_code: 'TEST123',
-          branch: 'Test Branch'
-        })
-      }).toThrow()
-    })
-  })
-
-  describe('Data Flow Integration', () => {
-    test('should handle complete billing workflow', () => {
-      // Create project
-      const projectId = projectService.create({
-        name: 'Billing Workflow Test',
-        address: '123 Test Street',
-        city: 'Test City',
-        state: 'Test State',
-        pincode: '123456',
-        status: 'active',
-        account_name: 'Test Account',
-        bank_name: 'Test Bank',
-        account_no: '1234567890',
-        ifsc_code: 'TEST123',
-        branch: 'Test Branch'
-      })
-
-      // Create unit
-      const unitId = unitService.create({
-        project_id: projectId,
-        unit_number: 'A-001',
-        sector_code: 'A',
-        owner_name: 'John Doe',
-        area_sqft: 1200,
-        unit_type: 'flat',
-        contact_number: '9876543210',
-        email: 'john@example.com',
-        status: 'active',
-        penalty: 500
-      })
-
-      // Record payment
-      const paymentId = paymentService.create({
-        project_id: projectId,
-        unit_id: unitId,
-        payment_date: '2024-03-18',
-        payment_amount: 5000,
-        payment_mode: 'transfer',
-        remarks: 'Billing workflow payment'
-      })
-
-      // Verify complete workflow
-      const project = projectService.getById(projectId)
-      const units = unitService.getByProject(projectId)
-      const payments = paymentService.getByProject(projectId)
-
-      expect(project).toBeDefined()
-      expect(units).toHaveLength(1)
-      expect(payments).toHaveLength(1)
-      expect(payments[0].payment_amount).toBe(5000)
-    })
-
-    test('should handle data transformation between services', () => {
-      // Create project with specific data
-      const projectId = projectService.create({
-        name: 'Transformation Test',
-        address: '123 Test Street',
-        city: 'Test City',
-        state: 'Test State',
-        pincode: '123456',
-        status: 'active',
-        account_name: 'Test Account',
-        bank_name: 'Test Bank',
-        account_no: '1234567890',
-        ifsc_code: 'TEST123',
-        branch: 'Test Branch'
-      })
-
-      // Create unit with calculated penalty
-      const unitId = unitService.create({
-        project_id: projectId,
-        unit_number: 'A-001',
-        sector_code: 'A',
-        owner_name: 'John Doe',
-        area_sqft: 1200,
-        unit_type: 'flat',
-        contact_number: '9876543210',
-        email: 'john@example.com',
-        status: 'active',
-        penalty: 500
-      })
-
-      // Record payment
-      const paymentId = paymentService.create({
-        project_id: projectId,
-        unit_id: unitId,
-        payment_date: '2024-03-18',
-        payment_amount: 5000,
-        payment_mode: 'transfer',
-        remarks: 'Transformation test payment'
-      })
-
-      // Verify data flow
-      const project = projectService.getById(projectId)
-      const unit = unitService.getByProject(projectId)[0]
-      const payment = paymentService.getById(paymentId)
-
-      expect(project?.name).toBe('Transformation Test')
-      expect(unit.penalty).toBe(500)
-      expect(payment?.payment_amount).toBe(5000)
-      expect(payment?.project_id).toBe(projectId)
-      expect(payment?.unit_id).toBe(unitId)
+    test('deleting an unknown project returns false', () => {
+      expect(projectService.delete(999999)).toBe(false)
     })
   })
 })

@@ -1,14 +1,29 @@
 import { prisma } from '../db/prisma'
 import { AppError } from '../middleware/error'
 
-export async function getProjectTemplates(projectId: number) {
+/** PRA-2 (readiness audit): no template op may leave its project's scope. */
+function ensureProjectScope(projectId: number, projectIds?: number[] | null) {
+  if (projectIds && !projectIds.includes(projectId)) throw new AppError(403, 'Access denied', 'FORBIDDEN')
+}
+
+async function ensureTemplateScopeByTemplateId(id: number, projectIds?: number[] | null) {
+  if (!Number.isFinite(id)) throw new AppError(404, 'Addon template not found', 'NOT_FOUND')
+  const existing = await prisma.projectAddonTemplate.findUnique({ where: { id } })
+  if (!existing) throw new AppError(404, 'Addon template not found', 'NOT_FOUND')
+  ensureProjectScope(existing.projectId, projectIds)
+  return existing
+}
+
+export async function getProjectTemplates(projectId: number, projectIds?: number[] | null) {
+  ensureProjectScope(projectId, projectIds)
   return prisma.projectAddonTemplate.findMany({
     where: { projectId },
     orderBy: [{ sortOrder: 'asc' }, { addonName: 'asc' }],
   })
 }
 
-export async function getEnabledTemplates(projectId: number) {
+export async function getEnabledTemplates(projectId: number, projectIds?: number[] | null) {
+  ensureProjectScope(projectId, projectIds)
   return prisma.projectAddonTemplate.findMany({
     where: { projectId, isEnabled: true },
     orderBy: [{ sortOrder: 'asc' }, { addonName: 'asc' }],
@@ -22,7 +37,8 @@ export async function createTemplate(data: {
   amount: number
   is_enabled?: boolean
   sort_order?: number
-}) {
+}, projectIds?: number[] | null) {
+  ensureProjectScope(Number(data.project_id), projectIds)
   return prisma.projectAddonTemplate.create({
     data: {
       projectId: data.project_id,
@@ -35,9 +51,8 @@ export async function createTemplate(data: {
   })
 }
 
-export async function updateTemplate(id: number, data: Record<string, unknown>) {
-  const existing = await prisma.projectAddonTemplate.findUnique({ where: { id } })
-  if (!existing) throw new AppError(404, 'Addon template not found', 'NOT_FOUND')
+export async function updateTemplate(id: number, data: Record<string, unknown>, projectIds?: number[] | null) {
+  await ensureTemplateScopeByTemplateId(id, projectIds)
 
   const update: Record<string, unknown> = {}
   if (data.addon_name !== undefined) update.addonName = data.addon_name
@@ -49,13 +64,18 @@ export async function updateTemplate(id: number, data: Record<string, unknown>) 
   return prisma.projectAddonTemplate.update({ where: { id }, data: update as never })
 }
 
-export async function deleteTemplate(id: number) {
-  const existing = await prisma.projectAddonTemplate.findUnique({ where: { id } })
-  if (!existing) throw new AppError(404, 'Addon template not found', 'NOT_FOUND')
+export async function deleteTemplate(id: number, projectIds?: number[] | null) {
+  await ensureTemplateScopeByTemplateId(id, projectIds)
   await prisma.projectAddonTemplate.delete({ where: { id } })
 }
 
-export async function reorderTemplates(templates: { id: number; sort_order: number }[]) {
+export async function reorderTemplates(templates: { id: number; sort_order: number }[], projectIds?: number[] | null) {
+  if (!Array.isArray(templates) || templates.length === 0) return
+  const ids = templates.map((t) => Number(t.id)).filter(Number.isFinite)
+  if (ids.length !== templates.length) throw new AppError(400, 'Invalid template ids', 'VALIDATION_ERROR')
+  const rows = await prisma.projectAddonTemplate.findMany({ where: { id: { in: ids as never } } })
+  if (rows.length !== ids.length) throw new AppError(404, 'Addon template not found', 'NOT_FOUND')
+  for (const row of rows) ensureProjectScope(row.projectId, projectIds)
   await prisma.$transaction(
     templates.map((t) =>
       prisma.projectAddonTemplate.update({
@@ -66,7 +86,8 @@ export async function reorderTemplates(templates: { id: number; sort_order: numb
   )
 }
 
-export async function initializeDefaultTemplates(projectId: number) {
+export async function initializeDefaultTemplates(projectId: number, projectIds?: number[] | null) {
+  ensureProjectScope(projectId, projectIds)
   const existing = await getProjectTemplates(projectId)
   if (existing.length > 0) return true
 
@@ -82,7 +103,8 @@ export async function initializeDefaultTemplates(projectId: number) {
   return true
 }
 
-export async function migrateFromChargesConfig(projectId: number) {
+export async function migrateFromChargesConfig(projectId: number, projectIds?: number[] | null) {
+  ensureProjectScope(projectId, projectIds)
   const existing = await getProjectTemplates(projectId)
   if (existing.length > 0) return true
 

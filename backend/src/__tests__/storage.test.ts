@@ -1,5 +1,5 @@
 /** CHG3-001 regression lock: storageService must load and behave without R2 keys. */
-import { isStorageConfigured, uploadToR2, deleteFromR2, buildKey } from '../services/storageService'
+import { isStorageConfigured, uploadToR2, deleteFromR2, buildKey, getObjectBuffer, getSignedUrl } from '../services/storageService'
 
 const R2_KEYS = ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'R2_PUBLIC_URL']
 let saved: Record<string, string | undefined> = {}
@@ -21,14 +21,32 @@ describe('CHG3-001 storageService', () => {
     expect(isStorageConfigured()).toBe(false)
   })
 
-  it('mock-uploads without R2 keys', async () => {
-    const r = await uploadToR2('receipts/r.pdf', Buffer.from('x'), 'application/pdf')
-    expect(r.key).toBe('receipts/r.pdf')
-    expect(r.url).toContain('receipts/r.pdf')
+  it('fails closed without R2 keys', async () => {
+    await expect(uploadToR2('receipts/r.pdf', Buffer.from('x'), 'application/pdf')).rejects.toThrow('R2 not configured')
   })
 
   it('delete is a no-op without R2 keys', async () => {
     await expect(deleteFromR2('receipts/r.pdf')).resolves.toBeUndefined()
+  })
+
+  it('download and signed URLs fail closed without R2 keys', async () => {
+    await expect(getObjectBuffer('receipts/r.pdf')).rejects.toThrow('R2 not configured')
+    await expect(getSignedUrl('receipts/r.pdf')).rejects.toThrow('R2 not configured')
+  })
+
+  it('presigns a short-lived private URL offline without leaking credentials', async () => {
+    process.env.R2_ACCOUNT_ID = 'test-account'
+    process.env.R2_ACCESS_KEY_ID = 'test-access-key'
+    process.env.R2_SECRET_ACCESS_KEY = 'test-secret-value'
+    process.env.R2_BUCKET = 'barkat-storage'
+
+    const url = await getSignedUrl('receipts/r.pdf', 99_999)
+    expect(url).toContain('test-account.r2.cloudflarestorage.com')
+    expect(url).toContain('X-Amz-Signature=')
+    expect(url).toContain('X-Amz-Expires=3600')
+    // The presigned query carries the access-key id (standard SigV4) but must
+    // never carry the secret key.
+    expect(url).not.toContain('test-secret-value')
   })
 
   it('buildKey sanitizes filenames', () => {

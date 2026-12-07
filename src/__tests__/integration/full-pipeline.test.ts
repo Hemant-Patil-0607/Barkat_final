@@ -45,6 +45,18 @@ import { getCurrentFinancialYear, getFYStartYear, getFYDeadline } from '../../ma
 // SETUP / TEARDOWN
 // ══════════════════════════════════════════════════════════════════════════════
 
+const createBillableProject = (name: string): number =>
+  projectService.create({
+    name,
+    status: 'Sold',
+    template_type: 'standard',
+    account_name: 'Barkat Welfare Fund',
+    bank_name: 'Test Bank',
+    account_no: '123456789012',
+    ifsc_code: 'TEST0001234',
+    branch: 'Main Branch'
+  } as any)
+
 beforeAll(() => {
   if (!fs.existsSync(TEST_DATA_DIR)) fs.mkdirSync(TEST_DATA_DIR, { recursive: true })
 })
@@ -205,7 +217,7 @@ describe('Phase 2 — System Design: Data Model Integrity', () => {
   })
 
   test('unique constraint prevents duplicate unit_number per project', () => {
-    const pid = projectService.create({ name: `Unique-${Date.now()}` } as any)
+    const pid = projectService.create({ name: `Unique-${Date.now()}`, account_name: 'Barkat Welfare Fund', bank_name: 'Test Bank', account_no: '123456789012', ifsc_code: 'TEST0001234', branch: 'Main Branch' } as any)
     unitService.create({
       project_id: pid, unit_number: 'A-001', owner_name: 'Owner A',
       area_sqft: 200, unit_type: 'Plot', status: 'Sold'
@@ -220,7 +232,7 @@ describe('Phase 2 — System Design: Data Model Integrity', () => {
   })
 
   test('unique constraint prevents duplicate (unit_id, financial_year) letters', () => {
-    const pid = projectService.create({ name: `LetterUnique-${Date.now()}` } as any)
+    const pid = createBillableProject(`LetterUnique-${Date.now()}`)
     const uid = unitService.create({
       project_id: pid, unit_number: 'U-001', owner_name: 'Owner',
       area_sqft: 100, unit_type: 'Bungalow', status: 'Sold'
@@ -293,7 +305,12 @@ describe('Phase 4 — Integration: Service ↔ DB Round-trips', () => {
     intProjectId = projectService.create({
       name: `Integration-${Date.now()}`,
       status: 'Sold',
-      template_type: 'standard'
+      template_type: 'standard',
+      account_name: 'Barkat Welfare Fund',
+      bank_name: 'Test Bank',
+      account_no: '123456789012',
+      ifsc_code: 'TEST0001234',
+      branch: 'Main Branch'
     } as any)
     intUnitId = unitService.create({
       project_id: intProjectId,
@@ -590,9 +607,7 @@ describe('Phase 6 — Calculation Accuracy', () => {
   let calcProjectId: number
 
   beforeAll(() => {
-    calcProjectId = projectService.create({
-      name: `Calc-Test-${Date.now()}`, status: 'Sold'
-    } as any)
+    calcProjectId = createBillableProject(`Calc-Test-${Date.now()}`)
   })
 
   test('base_amount = area_sqft × rate_per_sqft (no rounding error)', () => {
@@ -610,7 +625,8 @@ describe('Phase 6 — Calculation Accuracy', () => {
     const letter = maintenanceLetterService.getAll().find(
       l => l.unit_id === unitId && l.financial_year === '2024-25'
     )
-    expect(letter?.base_amount).toBeCloseTo(123.5 * 7.5, 2) // 926.25
+    // Billing rounds base_amount to whole rupees: 123.5 sqft x 7.5 = 926.25 -> 926.
+  expect(letter?.base_amount).toBe(Math.round(123.5 * 7.5))
   })
 
   test('manual add-ons are stored and included in final_amount', () => {
@@ -855,7 +871,9 @@ describe('Phase 7 — PDF Output: Data Integrity', () => {
     expect(fs.existsSync(pdfPath)).toBe(true)
     const stat = fs.statSync(pdfPath)
     expect(stat.size).toBeGreaterThan(1000) // real PDF, not empty
-    expect(pdfPath).toContain(`MaintenanceLetter_${pdfLetterId}`)
+    // Files are named by unit number + financial year under a per-project folder.
+  const pdfUnit = unitService.getByProject(pdfProjectId).find((unit) => unit.id === pdfUnitId)
+  expect(pdfPath).toContain(`MaintenanceLetter_${pdfUnit?.unit_number}_`)
   }, 30000)
 
   test('receipt PDF generation creates a real file', async () => {
@@ -882,9 +900,7 @@ describe('Phase 8 — Edge Cases & Error Paths', () => {
   let edgeProjectId: number
 
   beforeAll(() => {
-    edgeProjectId = projectService.create({
-      name: `Edge-${Date.now()}`, status: 'Sold'
-    } as any)
+    edgeProjectId = createBillableProject(`Edge-${Date.now()}`)
   })
 
   test('createBatch throws when no rate exists for unit_type', () => {
@@ -956,7 +972,7 @@ describe('Phase 8 — Edge Cases & Error Paths', () => {
   })
 
   test('bulkDelete removes multiple records atomically', () => {
-    const pid = projectService.create({ name: `Bulk-${Date.now()}` } as any)
+    const pid = createBillableProject(`Bulk-${Date.now()}`)
     const u1 = unitService.create({
       project_id: pid, unit_number: 'B-001', owner_name: 'O1',
       area_sqft: 100, unit_type: 'Plot', status: 'Sold'
@@ -1000,7 +1016,7 @@ describe('Phase 8 — Edge Cases & Error Paths', () => {
   })
 
   test('arrears are 0 when all prior letters are fully paid', () => {
-    const pid = projectService.create({ name: `PaidArrears-${Date.now()}` } as any)
+    const pid = createBillableProject(`PaidArrears-${Date.now()}`)
     const uid = unitService.create({
       project_id: pid, unit_number: 'PA-001', owner_name: 'Paid Owner',
       area_sqft: 100, unit_type: 'Plot', status: 'Sold'

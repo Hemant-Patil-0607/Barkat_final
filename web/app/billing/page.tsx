@@ -43,6 +43,7 @@ import {
   CloseCircleOutlined,
   CopyOutlined,
   SearchOutlined
+  ,MessageOutlined
 } from '@ant-design/icons'
 import dayjs, { Dayjs } from 'dayjs'
 
@@ -71,6 +72,8 @@ import { useAuth } from '@/contexts/AuthContext'
 import ActionMenuButton from '@/components/shared/ActionMenuButton'
 import { appMessage as message } from '@/utils/appMessage'
 import { appNotification as notification } from '@/utils/appNotification'
+import WhatsAppDeliveryStatus from '@/components/WhatsAppDeliveryStatus'
+import type { WhatsAppDeliveryLog } from '@/utils/whatsappDelivery'
 
 const { Title, Text } = Typography
 const { Option } = Select
@@ -119,6 +122,7 @@ const BillingPageContent: React.FC = () => {
   }
   const [letters, setLetters] = useState<MaintenanceLetter[]>([])
   const [projects, setProjects] = useState<Project[]>([])
+  const [whatsappLogs, setWhatsappLogs] = useState<WhatsAppDeliveryLog[]>([])
   const [payments, setPayments] = useState<Payment[]>([])
   const [loading, setLoading] = useState(false)
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -290,12 +294,18 @@ const BillingPageContent: React.FC = () => {
       setLetters(lettersData)
       setProjects(projectsData)
       setPayments(paymentsData)
+      setWhatsappLogs(await apiBridge.whatsapp.listLogs({ projectId: workingProjectId ?? undefined }) as unknown as WhatsAppDeliveryLog[])
       setSelectedRowKeys([])
     } catch {
       message.error('Could not load maintenance letters')
     } finally {
       setLoading(false)
     }
+  }
+
+  const retryWhatsAppLetter = async (id: string): Promise<void> => {
+    try { await apiBridge.whatsapp.retry(id); message.success('WhatsApp retry queued'); await fetchData() }
+    catch (error) { message.error(error instanceof Error ? error.message : 'Could not retry WhatsApp delivery') }
   }
 
   useEffect(() => {
@@ -1638,6 +1648,21 @@ const BillingPageContent: React.FC = () => {
     }
   }, [defaultFY])
 
+  const handleWhatsAppLetter = (record: MaintenanceLetter): void => {
+    if (!record.id || !record.project_id || !record.unit_id) return
+    let recipient = record.contact_number || ''
+    modal.confirm({
+      title: `Send letter to ${record.unit_number || 'unit'}`,
+      content: <Input autoFocus defaultValue={recipient} placeholder="Recipient phone number" onChange={(event) => { recipient = event.target.value }} />,
+      okText: 'Send WhatsApp',
+      onOk: async () => {
+        if (!recipient.trim()) { message.error('Recipient phone number is required'); return Promise.reject(new Error('Recipient phone number is required')) }
+        await apiBridge.whatsapp.sendLetter({ projectId: record.project_id, unitId: record.unit_id, letterId: record.id as number, recipientPhone: recipient, pdfUrl: record.pdf_storage_url })
+        message.success('WhatsApp delivery queued')
+      },
+    })
+  }
+
   const columns = [
     {
       title: 'Unit',
@@ -1751,6 +1776,12 @@ const BillingPageContent: React.FC = () => {
       }
     },
     {
+      title: 'WhatsApp',
+      key: 'whatsapp',
+      width: 150,
+      render: (_: unknown, record: MaintenanceLetter) => <WhatsAppDeliveryStatus log={whatsappLogs.find((item) => String((item as unknown as { letterId?: number }).letterId) === String(record.id))} onRetry={retryWhatsAppLetter} />
+    },
+    {
       title: 'Actions',
       key: 'actions',
       align: 'right' as const,
@@ -1778,6 +1809,9 @@ const BillingPageContent: React.FC = () => {
             }}
           >
             PDF
+          </Button>
+          <Button size="small" icon={<MessageOutlined />} onClick={(e) => { e.stopPropagation(); handleWhatsAppLetter(record) }} disabled={!record.contact_number} title={record.contact_number ? 'Send maintenance letter by WhatsApp' : 'No recipient phone on unit'}>
+            WhatsApp
           </Button>
           {(canWriteLetters || canDeleteLetters) && (
             <span onClick={(e) => e.stopPropagation()}>
@@ -1887,6 +1921,9 @@ const BillingPageContent: React.FC = () => {
   return (
     <div className="page-screen">
       {modalContextHolder}
+      {/* antd FAQ: keep the form instance connected before the modal renders
+          its conditional <Form> (silences the "useForm not connected" warning) */}
+      <Form form={form} component={false} />
       {projects.length === 0 && !loading && (
         <Alert
           type="info"

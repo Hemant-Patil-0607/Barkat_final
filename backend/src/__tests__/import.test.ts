@@ -134,6 +134,22 @@ describe('CHG3-009 ledger validation', () => {
     expect(names).toContain('X')
     expect(names).toContain('Penalty')
   })
+
+  it('normalizes numeric sector codes to strings', () => {
+    const { shaped, errors } = validateLedgerRows([
+      { unit_number: '4-001', sector_code: 4, financial_year: '2026-27', base_amount: 1000 },
+    ])
+    expect(errors).toHaveLength(0)
+    expect(shaped[0].sector_code).toBe('4')
+  })
+
+  it('normalizes numeric contact numbers to strings', () => {
+    const { shaped, errors } = validateLedgerRows([
+      { unit_number: '4-018', contact_number: 9819686539, financial_year: '2026-27', base_amount: 1000 },
+    ])
+    expect(errors).toHaveLength(0)
+    expect(shaped[0].contact_number).toBe('9819686539')
+  })
 })
 
 describe('CHG3-009 workbook parser', () => {

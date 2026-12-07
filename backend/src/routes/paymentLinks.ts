@@ -3,20 +3,18 @@ import rateLimit from 'express-rate-limit'
 import { authenticate, optionalAuth } from '../middleware/auth'
 import { requirePermission } from '../middleware/rbac'
 import * as paymentLinkService from '../services/paymentLinkService'
-import { razorpayGateway } from '../services/paymentGateway'
-import { prisma } from '../db/prisma'
-import { normalizeMoney } from '../utils/money'
 
 const router = Router()
 
-// Rate limit for public payment link order creation (per token, 3 per hour)
-const paymentOrderLimiter = rateLimit({
+// Direct-UPI submissions are unauthenticated (the token is the auth), so they are
+// rate-limited per token to blunt UTR-spam / enumeration.
+const upiSubmissionLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, // 1 hour
-  max: 3,
-  keyGenerator: (req) => `pl_order_${req.params.token}`,
+  max: 5,
+  keyGenerator: (req) => `pl_utr_${req.params.token}`,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: 'Too many payment requests for this link. Please try again later.', code: 'RATE_LIMITED' },
+  message: { error: 'Too many payment submissions for this link. Please try again later.', code: 'RATE_LIMITED' },
 })
 
 // Create payment link (staff)
@@ -28,57 +26,27 @@ router.post('/', authenticate, requirePermission('payments:write'), async (req, 
       { projectId: Number(projectId), unitId: Number(unitId), letterId: Number(letterId), expiresInDays: expiresInDays ? Number(expiresInDays) : undefined, createdById: req.user!.id },
       req.user!.projectIds,
     )
-
-    // Create Razorpay order for this link (amount in paise, server-calculated)
-    const order = await razorpayGateway.createOrder({
-      amount: normalizeMoney(Number(link.amount) * 100),
-      currency: 'INR',
-      receipt: `pl_${link.id}`,
-      notes: { payment_link_id: link.id, project_id: String(link.projectId), unit_id: String(link.unitId) },
-    })
-    await prisma.paymentLink.update({ where: { id: link.id }, data: { gatewayOrderId: order.gatewayOrderId } })
-
     const baseUrl = process.env.PUBLIC_URL ?? `http://localhost:${process.env.PORT ?? 3000}`
-    res.status(201).json({ link: { ...link, gatewayOrderId: order.gatewayOrderId }, order, paymentUrl: `${baseUrl}/pay/${link.token}` })
+    res.status(201).json({ link, paymentUrl: `${baseUrl}/pay/${link.token}` })
   } catch (e) { next(e) }
 })
 
-// Public: open payment link (no auth — token is the auth)
+// Public: open payment link (no auth — token is the auth).
+// Returns the re-calculated payable amount and the society direct-UPI details
+// (UPI ID, payee, QR data URL generated from the live config).
 router.get('/:token', optionalAuth, async (req, res, next) => {
   try {
-    const result = await paymentLinkService.getPaymentLinkByToken(req.params.token)
+    const result = await paymentLinkService.getPaymentLinkByToken(String(req.params.token))
     res.json(result)
   } catch (e) { next(e) }
 })
 
-// Public: create Razorpay order for link (called when resident opens link)
-router.post('/:token/order', paymentOrderLimiter, async (req, res, next) => {
+// Public: resident declares a direct-UPI payment (UTR). Always lands Pending —
+// it is never treated as received money until an accountant verifies it.
+router.post('/:token/utr', upiSubmissionLimiter, async (req, res, next) => {
   try {
-    const { link, currentPayable } = await paymentLinkService.getPaymentLinkByToken(req.params.token)
-    if (currentPayable <= 0) return res.status(400).json({ error: 'No payable amount', code: 'NO_PAYABLE' })
-
-    const order = await razorpayGateway.createOrder({
-      amount: normalizeMoney(currentPayable * 100),
-      currency: 'INR',
-      receipt: `pl_${link.id}_${Date.now()}`,
-      notes: { payment_link_id: link.id, project_id: String(link.projectId) },
-    })
-    // Update link with latest order
-    await prisma.paymentLink.update({ where: { id: link.id }, data: { gatewayOrderId: order.gatewayOrderId } })
-    res.json({ order, amount: currentPayable, currency: 'INR', keyId: process.env.RAZORPAY_KEY_ID ?? null })
-  } catch (e) { next(e) }
-})
-
-// Public: verify payment after Razorpay checkout
-router.post('/:token/verify', async (req, res, next) => {
-  try {
-    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body
-    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
-      return res.status(400).json({ error: 'Missing verification fields', code: 'VALIDATION_ERROR' })
-    }
-    const valid = razorpayGateway.verifySignature({ orderId: razorpay_order_id, paymentId: razorpay_payment_id, signature: razorpay_signature })
-    if (!valid) return res.status(400).json({ error: 'Invalid payment signature', code: 'INVALID_SIGNATURE' })
-    res.json({ verified: true })
+    const result = await paymentLinkService.recordUpiSubmission(String(req.params.token), req.body ?? {})
+    res.status(202).json(result)
   } catch (e) { next(e) }
 })
 
@@ -90,7 +58,7 @@ router.get('/', authenticate, requirePermission('payments:read'), async (req, re
 })
 
 router.delete('/:id', authenticate, requirePermission('payments:write'), async (req, res, next) => {
-  try { res.json(await paymentLinkService.cancelPaymentLink(req.params.id, req.user!.projectIds)) } catch (e) { next(e) }
+  try { res.json(await paymentLinkService.cancelPaymentLink(String(req.params.id), req.user!.projectIds)) } catch (e) { next(e) }
 })
 
 export default router

@@ -7,14 +7,14 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --import ./__tests__/tsExtensions.mjs",
+    "test": "node --import ./__tests__/tsExtensions.mjs __tests__/run-tests.mjs",
     "lint": "eslint"
   },
   "dependencies": {
     "@ant-design/icons": "^6.3.2",
     "antd": "^6.2.0",
     "lucide-react": "^1.37.0",
-    "next": "16.3.3",
+    "next": "^16.3.8",
     "react": "19.2.8",
     "react-dom": "19.2.8"
   },
@@ -24,7 +24,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.3.3",
+    "eslint-config-next": "^16.3.8",
     "typescript": "^5"
   }
 }

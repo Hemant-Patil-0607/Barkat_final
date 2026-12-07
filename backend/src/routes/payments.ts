@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { authenticate } from '../middleware/auth'
 import { requirePermission } from '../middleware/rbac'
 import * as paymentService from '../services/paymentService'
+import * as paymentConfigService from '../services/paymentConfigService'
 import * as pdfService from '../services/pdfService'
 import * as zipExportService from '../services/zipExportService'
 import { prisma } from '../db/prisma'
@@ -103,4 +104,67 @@ router.get('/export-receipts-zip', requirePermission('payments:read'), async (re
   } catch (e) { next(e) }
 })
 
+// ── CHG3-016: manual + direct-UPI verification lifecycle ───────────────────
+
+// Queue of payments awaiting accountant approval (manual entry or owner UTR).
+router.get('/pending', requirePermission('payments:read'), async (req, res, next) => {
+  try {
+    const projectId = req.query.projectId ? Number(req.query.projectId) : undefined
+    res.json(await paymentService.listPendingPayments(req.user!.projectIds, projectId))
+  } catch (e) { next(e) }
+})
+
+router.post('/:id/verify', requirePermission('payments:write'), async (req, res, next) => {
+  try {
+    res.json(await paymentService.verifyPayment(Number(req.params.id), req.user!.id, req.user!.projectIds))
+  } catch (e) { next(e) }
+})
+
+router.post('/:id/reject', requirePermission('payments:write'), async (req, res, next) => {
+  try {
+    const reason = String(req.body?.reason ?? '').trim()
+    res.json(await paymentService.rejectPayment(Number(req.params.id), reason, req.user!.id, req.user!.projectIds))
+  } catch (e) { next(e) }
+})
+
+// Reversal is a destructive-to-balances action, so it needs payments:delete
+// (management/admin) and always records the reason.
+router.post('/:id/reverse', requirePermission('payments:delete'), async (req, res, next) => {
+  try {
+    const reason = String(req.body?.reason ?? '').trim()
+    res.json(await paymentService.reversePayment(Number(req.params.id), reason, req.user!.id, req.user!.projectIds))
+  } catch (e) { next(e) }
+})
+
+// ── CHG3-016: per-society direct-UPI configuration ──────────────────────────
+
+router.get('/payment-config/:projectId', requirePermission('payments:read'), async (req, res, next) => {
+  try {
+    res.json(await paymentConfigService.getSocietyPaymentConfig(Number(req.params.projectId), req.user!.projectIds))
+  } catch (e) { next(e) }
+})
+
+router.put('/payment-config/:projectId', requirePermission('payments:write'), async (req, res, next) => {
+  try {
+    const config = await paymentConfigService.upsertSocietyPaymentConfig(
+      Number(req.params.projectId),
+      req.body ?? {},
+      { id: req.user!.id, projectIds: req.user!.projectIds },
+    )
+    res.json(config)
+  } catch (e) { next(e) }
+})
+
+// QR PNG generated from the ACTUAL configured payment URI (never a static file).
+router.get('/payment-config/:projectId/qr.png', requirePermission('payments:read'), async (req, res, next) => {
+  try {
+    const details = await paymentConfigService.getSocietyPaymentConfig(Number(req.params.projectId), req.user!.projectIds)
+    if (!details.upi_uri) return res.status(404).json({ error: 'Direct UPI is not configured for this society', code: 'NOT_CONFIGURED' })
+    const png = await paymentConfigService.renderUpiQrPng(details.upi_uri)
+    res.setHeader('Content-Type', 'image/png')
+    res.setHeader('Cache-Control', 'private, max-age=300')
+    res.setHeader('Content-Disposition', `inline; filename="upi-qr-${Number(req.params.projectId)}.png"`)
+    res.send(Buffer.from(png))
+  } catch (e) { next(e) }
+})
 export default router

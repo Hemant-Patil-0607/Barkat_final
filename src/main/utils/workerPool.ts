@@ -82,7 +82,9 @@ export class WorkerPool {
   async enqueue(task: WorkerTask): Promise<string> {
     this.taskQueue.push(task)
     // Sort by priority (lower number = higher priority)
-    this.taskQueue.sort((a, b) => (a.priority || 100) - (b.priority || 100))
+    // ?? not ||: priority 0 is documented as the highest priority and must
+    // not collapse into the 100 default.
+    this.taskQueue.sort((a, b) => (a.priority ?? 100) - (b.priority ?? 100))
     this.processQueue()
     return task.id
   }
@@ -119,6 +121,12 @@ export class WorkerPool {
       await new Promise<void>((resolve, reject) => {
         // Handle worker messages (progress updates)
         worker.on('message', (event: ProgressEvent | TaskResult) => {
+          // Cancelled tasks may still have an in-flight message queued; ignore
+          // anything that arrives after cancellation so a late success cannot
+          // overwrite the cancel state or resolve the task as complete.
+          if (this.cancelledTasks.has(task.id) || this.finishedStates.get(task.id) === 'cancel') {
+            return
+          }
           if (
             'type' in event &&
             (event.type === 'progress' || event.type === 'start' || event.type === 'complete')
@@ -183,7 +191,11 @@ export class WorkerPool {
             resolve()
             return
           }
-          if (code !== 0 && !this.resultCallbacks.has(task.id)) {
+          // A non-zero exit with no recorded terminal state means the task
+          // died before reporting a result. Key off finishedStates rather than
+          // the callback map: a still-registered callback is exactly the case
+          // that would otherwise leave executeTask's promise pending forever.
+          if (code !== 0 && !this.finishedStates.has(task.id)) {
             reject(new Error(`Worker exited with code ${code}`))
           }
         })
@@ -225,9 +237,16 @@ export class WorkerPool {
   private emitProgress(taskId: string, event: ProgressEvent): void {
     event.taskId = taskId
 
-    // Send to renderer via IPC if main window exists
+    // Send to renderer via IPC if main window exists. A renderer can be torn
+    // down between the isDestroyed() check and send(); letting that throw would
+    // escape the worker message handler and leave the task promise pending, so
+    // IPC delivery failures must never break task bookkeeping.
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      this.mainWindow.webContents.send('worker-progress', event)
+      try {
+        this.mainWindow.webContents.send('worker-progress', event)
+      } catch {
+        // Renderer is gone; progress is best-effort.
+      }
     }
 
     // Call registered progress callback
@@ -281,9 +300,12 @@ export class WorkerPool {
 
   getStatus(taskId: string): 'queued' | 'active' | 'complete' | 'cancel' | 'error' | 'unknown' {
     if (this.taskQueue.some((t) => t.id === taskId)) return 'queued'
-    if (this.activeJobs.has(taskId)) return 'active'
+    // Terminal states win over active: a task cancelled mid-flight keeps its
+    // activeJobs entry until the worker emits 'exit', and reporting 'active'
+    // in that window misleads callers into thinking the task is still running.
     const finishedState = this.finishedStates.get(taskId)
     if (finishedState) return finishedState
+    if (this.activeJobs.has(taskId)) return 'active'
     return 'unknown'
   }
 }

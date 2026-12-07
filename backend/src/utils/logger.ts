@@ -13,8 +13,6 @@ export const logger = pino({
       'currentPassword',
       'newPassword',
       'AUTH_SECRET',
-      'RAZORPAY_KEY_SECRET',
-      'RAZORPAY_WEBHOOK_SECRET',
       'WHATSAPP_ACCESS_TOKEN',
       'R2_SECRET_ACCESS_KEY',
       'BACKUP_ENCRYPTION_KEY',

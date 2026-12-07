@@ -7,6 +7,7 @@ import crypto from 'crypto'
 import { prisma } from '../db/prisma'
 import { AppError } from '../middleware/error'
 import { normalizeMoney } from '../utils/money'
+import { getPublicUpiPaymentDetails } from './paymentConfigService'
 
 function generateToken(): string {
   return crypto.randomBytes(24).toString('hex') // 48 chars
@@ -84,7 +85,7 @@ export async function createPaymentLink(params: {
       status: 'active',
       expiresAt,
       createdById: params.createdById ?? null,
-    },
+    } as never,
   })
 
   await prisma.auditLog.create({
@@ -95,24 +96,31 @@ export async function createPaymentLink(params: {
 }
 
 export async function getPaymentLinkByToken(token: string) {
-  const link = await prisma.paymentLink.findUnique({
-    where: { token },
-    include: { },
-  })
+  const link = await prisma.paymentLink.findUnique({ where: { token } })
   if (!link) throw new AppError(404, 'Payment link not found or expired', 'NOT_FOUND')
-  if (link.status !== 'active') throw new AppError(400, `Payment link is ${link.status}`, 'LINK_INACTIVE')
-  if (link.expiresAt && link.expiresAt < new Date()) {
+  // pending_verification must stay readable so the resident can see their UTR is
+  // awaiting accountant approval; paid links remain readable for confirmation.
+  if (!['active', 'pending_verification', 'paid'].includes(link.status)) {
+    throw new AppError(400, `Payment link is ${link.status}`, 'LINK_INACTIVE')
+  }
+  if (link.status === 'active' && link.expiresAt && link.expiresAt < new Date()) {
     await prisma.paymentLink.update({ where: { id: link.id }, data: { status: 'expired' } })
     throw new AppError(410, 'Payment link has expired', 'LINK_EXPIRED')
   }
 
-  // Recalculate current payable — this is the amount the checkout must use
+  // Recalculate current payable server-side — this is authoritative for display
+  // and for validating any owner-declared UTR submission.
   const currentPayable = await calculatePayableAmount(link.letterId)
 
   // Fetch letter + unit for display
   const letter = await prisma.maintenanceLetter.findUnique({ where: { id: link.letterId }, include: { unit: true, project: true } })
 
-  return { link, currentPayable, letter }
+  // Direct-UPI instructions are public-safe and generated from the live config.
+  const upi = link.status === 'active' && currentPayable > 0
+    ? await getPublicUpiPaymentDetails(link.projectId, currentPayable, `LINK-${link.id}`)
+    : { enabled: false as const }
+
+  return { link, currentPayable, letter, upi }
 }
 
 export async function listPaymentLinks(projectIds?: number[] | null, projectId?: number) {
@@ -131,4 +139,105 @@ export async function cancelPaymentLink(id: string, projectIds?: number[] | null
   if (!link) throw new AppError(404, 'Payment link not found', 'NOT_FOUND')
   if (projectIds && !projectIds.includes(link.projectId)) throw new AppError(403, 'Access denied', 'FORBIDDEN')
   return prisma.paymentLink.update({ where: { id }, data: { status: 'cancelled' } })
+}
+
+/**
+ * CHG3-016 — public direct-UPI submission.
+ *
+ * The resident scans the society UPI QR, pays from their own UPI app, then
+ * declares the UTR here. This ALWAYS creates a Pending payment: a submitted UTR
+ * is a declaration, never proof of settlement. Only an authorised accountant
+ * (verifyPayment) can turn it into a received payment + receipt.
+ */
+const UTR_RE = /^[A-Za-z0-9]{6,30}$/
+
+export async function recordUpiSubmission(token: string, body: Record<string, unknown>) {
+  const { link, currentPayable, letter } = await getPaymentLinkByToken(token)
+  if (link.status === 'paid') throw new AppError(400, 'This bill is already paid', 'ALREADY_PAID')
+  if (!letter) throw new AppError(404, 'Maintenance letter not found', 'NOT_FOUND')
+  if (currentPayable <= 0) throw new AppError(400, 'No payable amount', 'NO_PAYABLE')
+
+  const utr = String(body.utr ?? body.reference ?? '').replace(/[\s-]/g, '').toUpperCase()
+  if (!UTR_RE.test(utr)) {
+    throw new AppError(400, 'Enter the 6-30 character UPI transaction reference (UTR)', 'VALIDATION_ERROR')
+  }
+
+  // Idempotency is resolved BEFORE the pending-state guard: a resident
+  // double-tapping Submit (or a transient network retry) must receive the
+  // already-created payment back, not a misleading ALREADY_SUBMITTED 409.
+  // A rejected submission may be retried with the same UTR.
+  const idempotencyKey = `upi:${link.id}:${utr}`
+  const already = await prisma.payment.findUnique({ where: { idempotencyKey }, select: { id: true, paymentStatus: true } })
+  if (already && already.paymentStatus !== 'Rejected') {
+    return { status: 'pending_verification', paymentId: already.id, utr, repeated: true }
+  }
+
+  // A *different* UTR while this bill already has one awaiting verification is
+  // not a retry — reject it so the queue stays unambiguous.
+  if (link.status === 'pending_verification') {
+    throw new AppError(409, 'A UPI reference is already awaiting verification for this bill', 'ALREADY_SUBMITTED')
+  }
+
+  const requested = body.amount == null ? currentPayable : Number(body.amount)
+  if (!Number.isFinite(requested) || requested <= 0) {
+    throw new AppError(400, 'A valid payment amount is required', 'VALIDATION_ERROR')
+  }
+  // Tolerance of one paisa absorbs display rounding; overpayment cannot be
+  // self-declared through a public link.
+  if (requested > currentPayable + 0.01) {
+    throw new AppError(400, `Declared amount exceeds the current payable of ${currentPayable.toFixed(2)}`, 'AMOUNT_EXCEEDS_PAYABLE')
+  }
+  const amount = normalizeMoney(requested)
+
+  const payerName = String(body.payer_name ?? body.payerName ?? '').trim().slice(0, 120) || null
+  const payerPhone = String(body.payer_phone ?? body.payerPhone ?? '').trim().slice(0, 20) || null
+
+  // Duplicate UTR within the society (same reference reused across bills is
+  // fraud/typo evidence, not a second payment).
+  const duplicate = await prisma.payment.findFirst({
+    where: { projectId: link.projectId, referenceNumber: utr, paymentMode: 'UPI', paymentStatus: { not: 'Rejected' } },
+    select: { id: true },
+  })
+  if (duplicate) {
+    throw new AppError(409, 'This UPI reference has already been recorded for this society', 'DUPLICATE_UTR')
+  }
+
+  const remarks = [payerName ? `Declared by: ${payerName}` : null, payerPhone ? `Phone: ${payerPhone}` : null]
+    .filter(Boolean).join(' | ') || null
+
+  const payment = await prisma.$transaction(async (tx) => {
+    const created = await tx.payment.create({
+      data: {
+        projectId: link.projectId,
+        unitId: link.unitId,
+        letterId: link.letterId,
+        paymentDate: new Date(),
+        paymentAmount: amount as never,
+        financialYear: letter.financialYear,
+        paymentMode: 'UPI',
+        referenceNumber: utr,
+        remarks,
+        paymentStatus: 'Pending',
+        gateway: 'upi',
+        idempotencyKey,
+      },
+    })
+    await tx.paymentLink.update({
+      where: { id: link.id },
+      data: { status: 'pending_verification', utr, utrSubmittedAt: new Date() },
+    })
+    return created
+  })
+
+  await prisma.auditLog.create({
+    data: {
+      action: 'submit_utr',
+      entity: 'payment',
+      entityId: String(payment.id),
+      projectId: link.projectId,
+      details: { utr, amount, paymentLinkId: link.id, payerName } as never,
+    },
+  })
+
+  return { status: 'pending_verification', paymentId: payment.id, utr, amount }
 }

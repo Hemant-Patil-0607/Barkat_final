@@ -373,7 +373,6 @@ export async function renderMaintenanceLetterPdf(d: LetterPdfData): Promise<Uint
 
   const tableW = CONTENT_W * 0.655
   const totalsGap = 14
-  const totalsW = CONTENT_W - tableW - totalsGap
   const totalsX = MARGIN + tableW + totalsGap
   const headerH = 30
   const colW = [tableW * 0.10, tableW * 0.31, tableW * 0.39, tableW * 0.20]
@@ -503,7 +502,7 @@ export async function buildReceiptPdfData(paymentId: number, projectIds?: number
   if (projectIds && !projectIds.includes(payment.projectId)) throw new AppError(403, 'Access denied', 'FORBIDDEN')
 
   let receiptNumber = payment.receipt?.receiptNumber?.trim() || ''
-  let financialYear = payment.receipt?.snapshotFinancialYear || payment.financialYear
+  const financialYear = payment.receipt?.snapshotFinancialYear || payment.financialYear
   if (!receiptNumber) {
     // Read-only parity note: Electron persists a receipt row here via
     // ensureReceiptRecordForPayment; the cloud PDF endpoint must not mutate

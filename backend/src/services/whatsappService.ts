@@ -4,7 +4,13 @@
  * Never exposes access token to frontend.
  */
 
+import crypto from 'crypto'
+import { prisma } from '../db/prisma'
+import { AppError } from '../middleware/error'
+
 const GRAPH_BASE = 'https://graph.facebook.com'
+const MAX_ATTEMPTS = Number(process.env.WHATSAPP_MAX_ATTEMPTS ?? 3)
+const RETRY_BASE_SECONDS = Number(process.env.WHATSAPP_RETRY_BASE_SECONDS ?? 60)
 
 function getConfig() {
   const token = process.env.WHATSAPP_ACCESS_TOKEN
@@ -85,7 +91,28 @@ export async function sendDocument(
 // Business helpers — these are what routes call
 // ---------------------------------------------------------------------------
 
-import { prisma } from '../db/prisma'
+
+// ---------------------------------------------------------------------------
+// PRA-4 (readiness audit): scope helpers — WhatsApp sends must reference
+// records inside the caller's project scope. Bypassed only for admins
+// (projectIds === null).
+// ---------------------------------------------------------------------------
+
+export function assertProjectScope(projectId: number, projectIds?: number[] | null): void {
+  if (projectIds && !projectIds.includes(projectId)) throw new AppError(403, 'Access denied', 'FORBIDDEN')
+}
+
+export async function assertLetterScope(letterId: number, projectIds?: number[] | null): Promise<{ projectId: number; unitId: number; pdfStorageUrl: string | null } | null> {
+  const letter = await prisma.maintenanceLetter.findUnique({ where: { id: letterId }, select: { projectId: true, unitId: true, pdfStorageUrl: true } })
+  if (letter && projectIds && !projectIds.includes(letter.projectId)) throw new AppError(403, 'Access denied', 'FORBIDDEN')
+  return letter
+}
+
+export async function assertPaymentScopeForUser(paymentId: number, projectIds?: number[] | null): Promise<{ projectId: number } | null> {
+  const payment = await prisma.payment.findUnique({ where: { id: paymentId }, select: { projectId: true } })
+  if (payment && projectIds && !projectIds.includes(payment.projectId)) throw new AppError(403, 'Access denied', 'FORBIDDEN')
+  return payment
+}
 
 export async function sendMaintenanceLetter(params: {
   projectId: number
@@ -112,6 +139,7 @@ export async function sendMaintenanceLetter(params: {
     data: {
       projectId: params.projectId,
       unitId: params.unitId,
+      letterId: params.letterId,
       recipientPhone: normalizedPhone,
       templateName,
       messageType: 'maintenance_letter',
@@ -120,6 +148,11 @@ export async function sendMaintenanceLetter(params: {
       failureReason: result.error ?? null,
       storageKey: params.pdfUrl,
       userId: params.userId ?? null,
+      messageParams: { pdfUrl: params.pdfUrl, filename: `Maintenance_Letter_${params.letterId}.pdf` },
+      attemptCount: 1,
+      lastAttemptAt: new Date(),
+      nextRetryAt: result.success ? null : new Date(Date.now() + RETRY_BASE_SECONDS * 1000),
+      providerResponse: result as never,
     },
   })
 
@@ -157,6 +190,11 @@ export async function sendPaymentLink(params: {
       status: result.success ? 'sent' : 'failed',
       failureReason: result.error ?? null,
       userId: params.userId ?? null,
+      messageParams: { paymentUrl: params.paymentUrl, amount: params.amount, dueDate: params.dueDate },
+      attemptCount: 1,
+      lastAttemptAt: new Date(),
+      nextRetryAt: result.success ? null : new Date(Date.now() + RETRY_BASE_SECONDS * 1000),
+      providerResponse: result as never,
     },
   })
 
@@ -194,6 +232,11 @@ export async function sendReceipt(params: {
       failureReason: result.error ?? null,
       storageKey: params.pdfUrl,
       userId: params.userId ?? null,
+      messageParams: { pdfUrl: params.pdfUrl, filename: `Receipt_${params.receiptNumber}.pdf` },
+      attemptCount: 1,
+      lastAttemptAt: new Date(),
+      nextRetryAt: result.success ? null : new Date(Date.now() + RETRY_BASE_SECONDS * 1000),
+      providerResponse: result as never,
     },
   })
 
@@ -208,6 +251,58 @@ export function normalizePhone(phone: string): string {
   return p
 }
 
+function isRetryable(log: { status: string; attemptCount: number; nextRetryAt: Date | null }): boolean {
+  return log.status === 'failed' && log.attemptCount < MAX_ATTEMPTS && (!log.nextRetryAt || log.nextRetryAt <= new Date())
+}
+
+export async function retryMessage(id: string, projectIds?: number[] | null, userId?: string) {
+  const log = await prisma.whatsAppLog.findUnique({ where: { id } })
+  if (!log) throw new AppError(404, 'WhatsApp message not found', 'NOT_FOUND')
+  assertProjectScope(Number(log.projectId), projectIds)
+  if (!isRetryable(log)) throw new AppError(409, 'Message is not eligible for retry', 'RETRY_NOT_ELIGIBLE')
+  const claimed = await prisma.whatsAppLog.updateMany({
+    where: { id, status: 'failed', attemptCount: log.attemptCount },
+    data: { status: 'pending', attemptCount: { increment: 1 }, lastAttemptAt: new Date(), nextRetryAt: null, userId: userId ?? log.userId },
+  })
+  if (claimed.count !== 1) throw new AppError(409, 'Message is already being retried', 'RETRY_CONFLICT')
+  const params = (log.messageParams ?? {}) as Record<string, unknown>
+  const phone = validateRecipientPhone(log.recipientPhone)
+  const result = log.messageType === 'receipt'
+    ? await sendDocument(phone, String(params.pdfUrl ?? ''), String(params.filename ?? 'receipt.pdf'))
+    : log.messageType === 'maintenance_letter'
+      ? await sendDocument(phone, String(params.pdfUrl ?? ''), String(params.filename ?? 'letter.pdf'))
+      : await sendText(phone, `Your maintenance payment link: ${String(params.paymentUrl ?? '')}`)
+  const attemptCount = log.attemptCount + 1
+  await prisma.whatsAppLog.update({ where: { id }, data: { status: result.success ? 'sent' : 'failed', wamId: result.wamId ?? null, failureReason: result.error ?? null, providerResponse: result as never, nextRetryAt: result.success || attemptCount >= MAX_ATTEMPTS ? null : new Date(Date.now() + RETRY_BASE_SECONDS * 2 ** (attemptCount - 1) * 1000) } })
+  return { id, ...result, attemptCount }
+}
+
+export async function processDueRetries(limit = 20): Promise<number> {
+  const due = await prisma.whatsAppLog.findMany({
+    where: { status: 'failed', nextRetryAt: { lte: new Date() }, attemptCount: { lt: MAX_ATTEMPTS } },
+    orderBy: { nextRetryAt: 'asc' }, take: limit, select: { id: true },
+  })
+  let processed = 0
+  for (const item of due) {
+    try { await retryMessage(item.id, null, 'system:whatsapp-retry'); processed += 1 } catch { /* another worker may have claimed it */ }
+  }
+  return processed
+}
+
+export function verifyMetaWebhookSignature(rawBody: string, signature: string): boolean {
+  const appSecret = process.env.WHATSAPP_APP_SECRET
+  if (!appSecret || !signature.startsWith('sha256=')) return false
+  const expected = `sha256=${crypto.createHmac('sha256', appSecret).update(rawBody).digest('hex')}`
+  if (expected.length !== signature.length) return false
+  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature))
+}
+
+export function validateRecipientPhone(phone: string): string {
+  const normalized = normalizePhone(phone)
+  if (!/^\d{10,15}$/.test(normalized)) throw new AppError(400, 'A valid recipient phone number is required', 'VALIDATION_ERROR')
+  return normalized
+}
+
 export async function handleStatusWebhook(body: Record<string, unknown>): Promise<void> {
   // Meta status webhook: { entry: [{ changes: [{ value: { statuses: [{ id, status }] } }] }] }
   try {
@@ -218,10 +313,10 @@ export async function handleStatusWebhook(body: Record<string, unknown>): Promis
         const value = change.value as Record<string, unknown> | undefined
         const statuses = (value?.statuses as { id: string; status: string; errors?: { title: string }[] }[]) ?? []
         for (const s of statuses) {
-          await prisma.whatsAppLog.updateMany({
-            where: { wamId: s.id },
-            data: { status: s.status, failureReason: s.errors?.[0]?.title ?? undefined },
-          })
+          const rank: Record<string, number> = { pending: 0, sent: 1, delivered: 2, read: 3, failed: 3 }
+          const current = await prisma.whatsAppLog.findFirst({ where: { wamId: s.id }, select: { id: true, status: true } })
+          if (!current || (rank[s.status] ?? 0) < (rank[current.status] ?? 0)) continue
+          await prisma.whatsAppLog.update({ where: { id: current.id }, data: { status: s.status, failureReason: s.errors?.[0]?.title ?? undefined, nextRetryAt: s.status === 'failed' ? new Date(Date.now() + RETRY_BASE_SECONDS * 1000) : null, providerResponse: s as never } })
         }
       }
     }

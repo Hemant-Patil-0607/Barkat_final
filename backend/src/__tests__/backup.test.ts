@@ -20,6 +20,7 @@ jest.mock('../services/storageService', () => storageMocks)
 
 import { prisma } from '../db/prisma'
 import {
+  createCloudBackup,
   verifyBackup,
   downloadBackup,
   previewRestore,
@@ -118,6 +119,33 @@ describe('CHG3-011 preview (no writes)', () => {
     await previewRestore(buf, name)
     expect(P.$transaction).not.toHaveBeenCalled()
     expect(P.auditLog.create).not.toHaveBeenCalled()
+  })
+})
+
+describe('CHG3-011 encrypted backup checksum', () => {
+  beforeEach(() => { jest.clearAllMocks() })
+  afterEach(() => { delete process.env.BACKUP_ENCRYPTION_KEY })
+
+  it('checksums the stored encrypted bytes so verification can succeed', async () => {
+    process.env.BACKUP_ENCRYPTION_KEY = 'k'.repeat(32)
+    P.$queryRawUnsafe.mockResolvedValue([])
+    P.backupLog.findMany.mockResolvedValue([])
+    P.backupLog.create.mockResolvedValue({ id: 'b1' })
+    storageMocks.uploadToR2.mockResolvedValue({ key: 'k.enc', url: 'https://cdn.example/k.enc' })
+
+    await createCloudBackup('test')
+
+    const uploaded = storageMocks.uploadToR2.mock.calls[0][1] as Buffer
+    const created = P.backupLog.create.mock.calls[0][0].data as Record<string, unknown>
+    const expected = crypto.createHash('sha256').update(uploaded).digest('hex')
+    expect(String(created.fileName).endsWith('.enc')).toBe(true)
+    expect(created.checksum).toBe(expected)
+  })
+
+  it('refuses a short encryption key instead of silently storing plaintext', async () => {
+    process.env.BACKUP_ENCRYPTION_KEY = 'short'
+    await expect(createCloudBackup('test')).rejects.toThrow(/at least 16 characters/i)
+    expect(storageMocks.uploadToR2).not.toHaveBeenCalled()
   })
 })
 

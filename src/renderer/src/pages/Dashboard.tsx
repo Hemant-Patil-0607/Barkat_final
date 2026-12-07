@@ -43,7 +43,7 @@ const Dashboard: React.FC = () => {
   const { workingFY } = useWorkingFinancialYear()
   const { workingProjectId } = useWorkingProject()
   const [loading, setLoading] = useState(true)
-  const [projects, setProjects] = useState<Project[]>([])
+  const [, setProjects] = useState<Project[]>([])
   const [selectedUnitType, setSelectedUnitType] = useState<string | undefined>(undefined)
   const [selectedStatus, setSelectedStatus] = useState<string | undefined>(undefined)
 
@@ -182,7 +182,7 @@ const Dashboard: React.FC = () => {
         }
       )
     ],
-    [defaultFY, financialYears, projects]
+    [defaultFY, financialYears]
   )
 
   const dashboardFilterValues = useMemo(

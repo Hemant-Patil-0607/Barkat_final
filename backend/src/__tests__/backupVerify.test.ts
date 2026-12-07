@@ -65,13 +65,11 @@ describe('verifyBackup (existing CHG3-011 capability)', () => {
   })
 
   it('fails closed when there is no checksum to compare against (no false success)', async () => {
-    // A backup with a null/empty checksum cannot be verified positively.
+    // A backup with a null/empty checksum cannot be verified positively: there
+    // is no baseline to compare the downloaded bytes against.
     P.backupLog.findUnique.mockResolvedValue({ id: 'b1', storageKey: 'backups/x.json', checksum: null })
     S.getObjectBuffer.mockResolvedValue({ body: Buffer.from('anything') })
-    // Implementation skips the comparison when checksum is falsy, so this
-    // documents the existing behavior; the assertion below pins it.
-    const result = await backupService.verifyBackup('b1')
-    expect(result.verified).toBe(true)
-    expect(P.backupLog.update).toHaveBeenCalled()
+    await expect(backupService.verifyBackup('b1')).rejects.toThrow(/no checksum/i)
+    expect(P.backupLog.update).not.toHaveBeenCalled()
   })
 })

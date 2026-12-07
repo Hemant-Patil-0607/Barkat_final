@@ -22,13 +22,13 @@ router.get('/', requirePermission('backup:read'), async (req, res, next) => {
 })
 
 router.post('/:id/verify', requirePermission('backup:read'), async (req, res, next) => {
-  try { res.json(await backupService.verifyBackup(req.params.id)) } catch (e) { next(e) }
+  try { res.json(await backupService.verifyBackup(String(req.params.id))) } catch (e) { next(e) }
 })
 
 // Download a backup artifact (CHG3-011) — streamed bytes, safe filename.
 router.get('/:id/download', requirePermission('backup:read'), async (req, res, next) => {
   try {
-    const { buffer, filename, contentType } = await backupService.downloadBackup(req.params.id)
+    const { buffer, filename, contentType } = await backupService.downloadBackup(String(req.params.id))
     res.setHeader('Content-Type', contentType)
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
     res.send(buffer)

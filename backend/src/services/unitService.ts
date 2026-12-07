@@ -28,7 +28,7 @@ const OWNER_NAME_MAX = 200
 
 function validateUnitField(value: string, field: string, max: number): string {
   if (value.length > max) throw new AppError(400, `${field} must be at most ${max} characters`, 'VALIDATION_ERROR')
-  if (/[\u0000-\u001f\u007f]/.test(value)) throw new AppError(400, `${field} contains invalid control characters`, 'VALIDATION_ERROR')
+  if (/\p{Cc}/u.test(value)) throw new AppError(400, `${field} contains invalid control characters`, 'VALIDATION_ERROR')
   return value
 }
 

@@ -170,7 +170,21 @@ async function main(): Promise<void> {
   }
 
   console.log('Seeding default super admin...')
-  const passwordHash = await bcrypt.hash('Admin@123', 10)
+  // The seed password is never fixed in production: supply SEED_ADMIN_PASSWORD.
+  // Local development keeps the well-known value so E2E runs keep working.
+  function resolveSeedAdminPassword(): string {
+    const fromEnv = process.env.SEED_ADMIN_PASSWORD?.trim()
+    if (fromEnv) {
+      if (fromEnv.length < 12) throw new Error('SEED_ADMIN_PASSWORD must be at least 12 characters')
+      return fromEnv
+    }
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('SEED_ADMIN_PASSWORD is required to seed an admin user in production')
+    }
+    return 'Admin@123'
+  }
+  const seedAdminPassword = resolveSeedAdminPassword()
+  const passwordHash = await bcrypt.hash(seedAdminPassword, 10)
   const admin = await prisma.user.upsert({
     where: { email: 'admin@barkat.local' },
     update: {},
@@ -189,7 +203,14 @@ async function main(): Promise<void> {
       create: { userId: admin.id, roleId: superAdminRole.id }
     })
   }
-  console.log(`  Admin: ${admin.email} / Admin@123`)
+  // PRA-D1 (readiness audit): the default admin password is only for first
+  // local setup — never print it in production run logs.
+  if (process.env.NODE_ENV !== 'production') {
+    console.log(`  Admin: ${admin.email} / ${seedAdminPassword}`)
+  }
+  else {
+    console.log('  Admin user seeded (rotate the temporary password immediately).')
+  }
 
   console.log('Seed complete.')
 }

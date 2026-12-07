@@ -46,8 +46,8 @@ export interface Unit {
   unit_type?: string
   floor?: number
   project_name?: string
-  status?: string
   contact_number?: string
+  status?: string
   email?: string
   penalty?: number
   penalty_percentage?: number
@@ -73,6 +73,7 @@ export interface MaintenanceLetter {
   generated_date: string
   unit_number?: string
   owner_name?: string
+  contact_number?: string
   project_name?: string
   sector_code?: string
   unit_type?: string
@@ -135,6 +136,7 @@ export interface Payment {
   payment_status?: string
   unit_number?: string
   owner_name?: string
+  contact_number?: string
   project_name?: string
   receipt_number?: string
   financial_year?: string

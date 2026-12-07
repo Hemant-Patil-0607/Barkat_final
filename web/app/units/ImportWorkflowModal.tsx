@@ -211,7 +211,7 @@ const ImportWorkflowModal: React.FC<ImportWorkflowModalProps> = ({
           showIcon
           closable
           onClose={() => setError(null)}
-          message={error}
+          title={error}
           style={{ marginBottom: 16, whiteSpace: 'pre-line' }}
         />
       )}
@@ -269,7 +269,7 @@ const ImportWorkflowModal: React.FC<ImportWorkflowModalProps> = ({
           <Alert
             type="info"
             showIcon
-            message="Preview is read-only"
+            title="Preview is read-only"
             description="The preview validates every row without writing anything. Nothing is imported until you confirm on the next step."
           />
         </Space>
@@ -290,14 +290,14 @@ const ImportWorkflowModal: React.FC<ImportWorkflowModalProps> = ({
             <Alert
               type="error"
               showIcon
-              message="Fix these rows in your workbook and preview again"
+              title="Fix these rows in your workbook and preview again"
               description={`${errorRows} of ${preview.total_rows} rows have validation errors. Nothing has been imported.`}
             />
           ) : (
             <Alert
               type="success"
               showIcon
-              message="All rows valid"
+              title="All rows valid"
               description="Review the planned actions below, then continue."
             />
           )}
@@ -342,7 +342,7 @@ const ImportWorkflowModal: React.FC<ImportWorkflowModalProps> = ({
           <Alert
             type="warning"
             showIcon
-            message="Confirm import"
+            title="Confirm import"
             description={`${preview.valid_rows} valid row(s) will be imported into ${
               selectedProject?.name ?? `project ${preview.project_id}`
             } as a single transaction. Invalid rows are rejected and nothing is partially imported.`}

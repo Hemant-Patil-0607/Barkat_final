@@ -632,6 +632,9 @@ const UnitsPageContent: React.FC = () => {
       <Modal
         title={editingUnit ? 'Edit unit' : 'Add unit'}
         open={isModalOpen}
+        // antd FAQ: pre-render modal children so `form` stays connected
+        // from page mount (silences the "useForm not connected" warning).
+        forceRender
         onOk={handleModalOk}
         // PRA-W10 (readiness audit): show the in-flight state on OK so a
         // double-click cannot fire a second create/update request.

@@ -2,6 +2,19 @@ import { prisma } from '../db/prisma'
 import { AppError } from '../middleware/error'
 import { normalizeMoney } from '../utils/money'
 
+/** Active payment modes. Online gateways are not supported by design. */
+export const PAYMENT_MODES = ['Cash', 'Cheque', 'UPI', 'Transfer', 'Other'] as const
+export type PaymentMode = (typeof PAYMENT_MODES)[number]
+
+export function normalizePaymentMode(raw: unknown): PaymentMode {
+  const value = String(raw ?? 'Cash').trim()
+  const match = PAYMENT_MODES.find((m) => m.toLowerCase() === value.toLowerCase())
+  if (!match) {
+    throw new AppError(400, `Unsupported payment mode "${value}". Use Cash, Cheque, UPI, Transfer or Other.`, 'VALIDATION_ERROR')
+  }
+  return match
+}
+
 export async function recalcLetterState(letterId: number): Promise<void> {
   const letter = await prisma.maintenanceLetter.findUnique({ where: { id: letterId } })
   if (!letter) return
@@ -24,7 +37,7 @@ export async function listPayments(projectIds?: number[] | null, projectId?: num
   else if (projectIds) where.projectId = { in: projectIds }
   return prisma.payment.findMany({
     where: where as never,
-    include: { unit: { select: { unitNumber: true, ownerName: true } }, receipt: true },
+    include: { unit: { select: { unitNumber: true, ownerName: true, contactNumber: true } }, receipt: true },
     orderBy: { paymentDate: 'desc' },
   })
 }
@@ -39,6 +52,30 @@ export async function createPayment(data: Record<string, unknown>, projectIds?: 
   if (!projectId || !unitId) throw new AppError(400, 'project_id and unit_id are required', 'VALIDATION_ERROR')
   if (!amount || amount <= 0) throw new AppError(400, 'Valid payment_amount is required', 'VALIDATION_ERROR')
   if (!fy) throw new AppError(400, 'financial_year is required', 'VALIDATION_ERROR')
+
+  const paymentMode = normalizePaymentMode(data.payment_mode ?? data.paymentMode)
+  const requestedStatus = String(data.payment_status ?? data.paymentStatus ?? 'Received').trim()
+  const paymentStatus = requestedStatus.toLowerCase() === 'pending' ? 'Pending' : 'Received'
+  const referenceNumber = String((data.reference_number ?? data.referenceNumber) ?? '').trim() || null
+  const chequeNumber = String((data.cheque_number ?? data.chequeNumber) ?? '').trim() || null
+
+  // A UPI entry without a UTR is unverifiable; a cheque entry without a cheque
+  // number is unreconcilable. Reject both instead of storing a silent gap.
+  if (paymentMode === 'UPI' && !referenceNumber) {
+    throw new AppError(400, 'UPI payments require a transaction reference (UTR)', 'VALIDATION_ERROR')
+  }
+  if (paymentMode === 'Cheque' && !chequeNumber) {
+    throw new AppError(400, 'Cheque payments require a cheque number', 'VALIDATION_ERROR')
+  }
+  if (referenceNumber) {
+    const duplicate = await prisma.payment.findFirst({
+      where: { projectId, referenceNumber, paymentMode, paymentStatus: { not: 'Rejected' } },
+      select: { id: true },
+    })
+    if (duplicate) {
+      throw new AppError(409, `Payment reference ${referenceNumber} is already recorded (payment #${duplicate.id})`, 'DUPLICATE_REFERENCE')
+    }
+  }
 
   // Verify unit belongs to project
   const unit = await prisma.unit.findUnique({ where: { id: unitId } })
@@ -62,24 +99,33 @@ export async function createPayment(data: Record<string, unknown>, projectIds?: 
       // CHG3-013 note: pre-existing tsc sloppiness (`as` binds tighter than
       // `??`, so the left operand kept its `{}` type). Parentheses preserve
       // the exact runtime evaluation; proper cleanup belongs to CHG3-035.
-      paymentMode: (data.payment_mode ?? data.paymentMode) as string || 'Cash',
-      referenceNumber: (data.reference_number ?? data.referenceNumber) as string || null,
-      chequeNumber: (data.cheque_number ?? data.chequeNumber) as string || null,
+      paymentMode,
+      referenceNumber,
+      chequeNumber,
       remarks: (data.remarks as string) || null,
-      paymentStatus: (data.payment_status ?? data.paymentStatus) as string || 'Received',
+      paymentStatus,
       gateway: 'manual',
+      verifiedById: paymentStatus === 'Received' ? (data.created_by_id as string | undefined) ?? null : null,
+      verifiedAt: paymentStatus === 'Received' ? new Date() : null,
     },
   })
 
-  // Create receipt snapshot
-  await ensureReceipt(payment.id)
+  // Receipts are issued only for confirmed money; a Pending entry gets one once
+  // an accountant verifies it (see verifyPayment).
+  if (paymentStatus === 'Received') await ensureReceipt(payment.id)
 
   if (letterId) await recalcLetterState(letterId)
 
   return payment
 }
 
-async function ensureReceipt(paymentId: number): Promise<void> {
+/**
+ * PRA-7 (readiness audit): the single receipt-number generator. Exported so the
+ * webhook path uses the SAME MAX(SUBSTR)-over-all-receipts sequence as the
+ * manual payment path (a last-row-id read can collide once receipt numbering
+ * and row order diverge, e.g. after deletions).
+ */
+export async function ensureReceipt(paymentId: number): Promise<void> {
   const existing = await prisma.receipt.findUnique({ where: { paymentId } })
   if (existing) return
 
@@ -188,4 +234,137 @@ export async function bulkDeletePayments(ids: number[], projectIds?: number[] | 
     foundIds.has(id) ? { index, paymentId: id } : { index, error: 'Payment not found' }
   )
   return { successful: foundIds.size, failed: ids.length - foundIds.size, results }
+}
+
+// ── CHG3-016: manual + direct-UPI verification lifecycle ───────────────────
+
+/**
+ * Pending payments awaiting accountant approval (direct UPI submissions and
+ * manually recorded entries). Scoped by project like every other payment read.
+ */
+export async function listPendingPayments(projectIds?: number[] | null, projectId?: number) {
+  const where: Record<string, unknown> = { paymentStatus: 'Pending' }
+  if (projectId && projectIds && !projectIds.includes(projectId)) {
+    throw new AppError(403, 'Access denied to this project', 'FORBIDDEN')
+  }
+  if (projectId) where.projectId = projectId
+  else if (projectIds) where.projectId = { in: projectIds }
+  return prisma.payment.findMany({
+    where: where as never,
+    include: { unit: { select: { unitNumber: true, ownerName: true, contactNumber: true } }, letter: { select: { id: true, financialYear: true, finalAmount: true, isPaid: true } } },
+    orderBy: { createdAt: 'asc' },
+  })
+}
+
+async function loadPaymentInScope(id: number, projectIds?: number[] | null) {
+  const payment = await prisma.payment.findUnique({ where: { id }, include: { receipt: true } })
+  if (!payment) throw new AppError(404, 'Payment not found', 'NOT_FOUND')
+  if (projectIds && !projectIds.includes(payment.projectId)) throw new AppError(403, 'Access denied', 'FORBIDDEN')
+  return payment
+}
+
+/**
+ * Accountant approval. This is the ONLY path that turns a Pending declaration
+ * (or a manually recorded pending entry) into money recognised in balances,
+ * receipts and reports. Amounts are never re-read from the client here.
+ */
+export async function verifyPayment(id: number, actorId: string, projectIds?: number[] | null) {
+  const payment = await loadPaymentInScope(id, projectIds)
+  if (payment.paymentStatus === 'Received') throw new AppError(400, 'Payment is already verified', 'ALREADY_VERIFIED')
+  if (payment.paymentStatus === 'Reversed') throw new AppError(400, 'A reversed payment cannot be verified', 'INVALID_STATE')
+
+  const updated = await prisma.payment.update({
+    where: { id },
+    data: { paymentStatus: 'Received', verifiedById: actorId, verifiedAt: new Date() },
+  })
+
+  await ensureReceipt(id)
+  if (updated.letterId) await recalcLetterState(updated.letterId)
+
+  await prisma.auditLog.create({
+    data: {
+      userId: actorId,
+      action: 'verify',
+      entity: 'payment',
+      entityId: String(id),
+      projectId: updated.projectId,
+      details: { amount: Number(updated.paymentAmount), referenceNumber: updated.referenceNumber } as never,
+    },
+  })
+
+  return prisma.payment.findUnique({ where: { id }, include: { receipt: true } })
+}
+
+/** Reject a pending declaration. The row is kept (marked Rejected) for audit. */
+export async function rejectPayment(id: number, reason: string, actorId: string, projectIds?: number[] | null) {
+  const payment = await loadPaymentInScope(id, projectIds)
+  if (payment.paymentStatus !== 'Pending') {
+    throw new AppError(400, 'Only pending payments can be rejected', 'INVALID_STATE')
+  }
+  if (!reason.trim()) throw new AppError(400, 'A rejection reason is required', 'VALIDATION_ERROR')
+
+  const updated = await prisma.payment.update({
+    where: { id },
+    data: {
+      paymentStatus: 'Rejected',
+      verifiedById: actorId,
+      verifiedAt: new Date(),
+      failureReason: reason.trim().slice(0, 500),
+    },
+  })
+
+  await prisma.auditLog.create({
+    data: {
+      userId: actorId,
+      action: 'reject',
+      entity: 'payment',
+      entityId: String(id),
+      projectId: updated.projectId,
+      details: { reason: reason.trim().slice(0, 500) } as never,
+    },
+  })
+
+  return updated
+}
+
+/**
+ * Reverse a previously confirmed payment. Nothing is deleted: the payment row
+ * stays with status Reversed, the receipt is voided rather than removed, and the
+ * letter balance is recalculated so collection reports stay truthful.
+ */
+export async function reversePayment(id: number, reason: string, actorId: string, projectIds?: number[] | null) {
+  const payment = await loadPaymentInScope(id, projectIds)
+  if (payment.paymentStatus !== 'Received') {
+    throw new AppError(400, 'Only received payments can be reversed', 'INVALID_STATE')
+  }
+  if (!reason.trim()) throw new AppError(400, 'A reversal reason is required', 'VALIDATION_ERROR')
+
+  const updated = await prisma.payment.update({
+    where: { id },
+    data: {
+      paymentStatus: 'Reversed',
+      reversedById: actorId,
+      reversedAt: new Date(),
+      reversalReason: reason.trim().slice(0, 500),
+    },
+  })
+
+  await prisma.receipt.updateMany({
+    where: { paymentId: id, status: 'active' },
+    data: { status: 'voided', voidedAt: new Date() },
+  })
+  if (updated.letterId) await recalcLetterState(updated.letterId)
+
+  await prisma.auditLog.create({
+    data: {
+      userId: actorId,
+      action: 'reverse',
+      entity: 'payment',
+      entityId: String(id),
+      projectId: updated.projectId,
+      details: { reason: reason.trim().slice(0, 500), amount: Number(updated.paymentAmount) } as never,
+    },
+  })
+
+  return updated
 }

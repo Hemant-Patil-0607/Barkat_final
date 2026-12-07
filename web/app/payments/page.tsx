@@ -30,6 +30,7 @@ import {
   FolderOpenOutlined,
   DownloadOutlined,
   TableOutlined
+  ,MessageOutlined
 } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { Project, Unit, Payment, MaintenanceLetter, WorkerTaskResult, WorkerProgressEvent } from '@/types'
@@ -47,6 +48,9 @@ import FilterPanel, {
 import { useWorkingFinancialYear } from '@/contexts/WorkingFinancialYearContext'
 import { useWorkingProject } from '@/contexts/WorkingProjectContext'
 import { useAuth } from '@/contexts/AuthContext'
+import WhatsAppDeliveryStatus from '@/components/WhatsAppDeliveryStatus'
+import PendingPaymentVerification from '@/components/PendingPaymentVerification'
+import type { WhatsAppDeliveryLog } from '@/utils/whatsappDelivery'
 
 const { Title, Text } = Typography
 const { Option } = Select
@@ -94,6 +98,7 @@ const PaymentsPage: React.FC = () => {
   const [projects, setProjects] = useState<Project[]>([])
   const [units, setUnits] = useState<Unit[]>([])
   const [letters, setLetters] = useState<MaintenanceLetter[]>([])
+  const [whatsappLogs, setWhatsappLogs] = useState<WhatsAppDeliveryLog[]>([])
   const [loading, setLoading] = useState(false)
   // PRA-UI (polish audit): handleModalOk never toggled `loading`, so the
   // Record/Edit payment OK button stayed active during the request and a
@@ -389,6 +394,7 @@ const PaymentsPage: React.FC = () => {
         apiBridge.projects.getAll()
       ])
       setPayments(paymentsData)
+      setWhatsappLogs(await apiBridge.whatsapp.listLogs({ projectId: workingProjectId ?? undefined }) as unknown as WhatsAppDeliveryLog[])
       setProjects(projectsData)
       setSelectedRowKeys([])
     } catch (error) {
@@ -397,6 +403,11 @@ const PaymentsPage: React.FC = () => {
     } finally {
       setLoading(false)
     }
+  }
+
+  const retryWhatsAppPayment = async (id: string): Promise<void> => {
+    try { await apiBridge.whatsapp.retry(id); message.success('WhatsApp retry queued'); await fetchData() }
+    catch (error) { message.error(error instanceof Error ? error.message : 'Could not retry WhatsApp delivery') }
   }
 
   useEffect(() => {
@@ -1076,6 +1087,37 @@ const PaymentsPage: React.FC = () => {
     }
   }
 
+  const handleWhatsAppReceipt = (record: Payment): void => {
+    if (!record.id || !record.project_id || !record.unit_id) return
+    let recipient = record.contact_number || ''
+    modal.confirm({
+      title: `Send receipt to ${record.unit_number || 'unit'}`,
+      content: <Input autoFocus defaultValue={recipient} placeholder="Recipient phone number" onChange={(event) => { recipient = event.target.value }} />,
+      okText: 'Send WhatsApp',
+      onOk: async () => {
+        if (!recipient.trim()) { message.error('Recipient phone number is required'); return Promise.reject(new Error('Recipient phone number is required')) }
+        await apiBridge.whatsapp.sendReceipt({ projectId: record.project_id, unitId: record.unit_id, paymentId: record.id as number, recipientPhone: recipient, receiptNumber: record.receipt_number })
+        message.success('Receipt WhatsApp delivery queued')
+      },
+    })
+  }
+
+  const handleWhatsAppPaymentLink = (record: Payment): void => {
+    if (!record.id || !record.project_id || !record.unit_id || !record.letter_id) return
+    let recipient = record.contact_number || ''
+    modal.confirm({
+      title: `Send payment link to ${record.unit_number || 'unit'}`,
+      content: <Input autoFocus defaultValue={recipient} placeholder="Recipient phone number" onChange={(event) => { recipient = event.target.value }} />,
+      okText: 'Send WhatsApp',
+      onOk: async () => {
+        if (!recipient.trim()) { message.error('Recipient phone number is required'); return Promise.reject(new Error('Recipient phone number is required')) }
+        const created = await apiBridge.paymentLinks.create({ projectId: record.project_id, unitId: record.unit_id, letterId: record.letter_id as number, expiresInDays: 7 })
+        await apiBridge.whatsapp.sendPaymentLink({ projectId: record.project_id, unitId: record.unit_id, letterId: record.letter_id, recipientPhone: recipient, paymentUrl: created.paymentUrl, amount: Number(created.link.amount) })
+        message.success('Payment link WhatsApp delivery queued')
+      },
+    })
+  }
+
   const columns = [
     {
       title: 'Unit',
@@ -1174,6 +1216,12 @@ const PaymentsPage: React.FC = () => {
       render: (fy: string) => fy || <Text type="secondary">N/A</Text>
     },
     {
+      title: 'WhatsApp',
+      key: 'whatsapp',
+      width: 150,
+      render: (_: unknown, record: Payment) => <WhatsAppDeliveryStatus log={whatsappLogs.find((item) => String((item as unknown as { paymentId?: number }).paymentId) === String(record.id))} onRetry={retryWhatsAppPayment} />
+    },
+    {
       title: 'Actions',
       key: 'actions',
       className: 'payments-actions-column',
@@ -1192,6 +1240,10 @@ const PaymentsPage: React.FC = () => {
           >
             Receipt
           </Button>
+          <Button size="small" icon={<MessageOutlined />} onClick={(event) => { event.stopPropagation(); handleWhatsAppReceipt(record) }} disabled={!record.contact_number || !record.receipt_number} title={!record.contact_number ? 'No recipient phone on unit' : !record.receipt_number ? 'Generate receipt first' : 'Send receipt by WhatsApp'}>
+            WhatsApp
+          </Button>
+          {canWritePayments && record.letter_id ? <Button size="small" onClick={(event) => { event.stopPropagation(); handleWhatsAppPaymentLink(record) }} disabled={!record.contact_number} title="Send payment link by WhatsApp">Pay Link</Button> : null}
           {(canWritePayments || canDeletePayments) && (
             <span onClick={(e) => e.stopPropagation()}>
               <ActionMenuButton
@@ -1427,6 +1479,8 @@ const PaymentsPage: React.FC = () => {
           </Space>
         </div>
       )}
+
+      <PendingPaymentVerification projectId={workingProjectId} />
 
       <Card className="page-toolbar-card page-table-card payments-filter-card">
         <FilterPanel
@@ -1862,6 +1916,9 @@ const PaymentsPage: React.FC = () => {
       <Modal
         title="Record bulk payments"
         open={isBulkModalOpen}
+        // antd FAQ: pre-render modal children so `bulkForm` stays connected
+        // before first open (silences the "useForm not connected" warning).
+        forceRender
         onOk={handleBulkModalOk}
         onCancel={handleBulkModalCancel}
         confirmLoading={loading}

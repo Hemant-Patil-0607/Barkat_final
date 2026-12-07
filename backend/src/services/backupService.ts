@@ -45,11 +45,15 @@ export async function createCloudBackup(
 
   const json = JSON.stringify(dump, null, 2)
   let buffer = Buffer.from(json, 'utf-8')
-  const checksum = crypto.createHash('sha256').update(buffer).digest('hex')
   const encKey = process.env.BACKUP_ENCRYPTION_KEY
+  // Fail closed on a misconfigured key: silently falling back to plaintext
+  // would leave an operator believing backups are encrypted when they are not.
+  if (encKey && encKey.length < 16) {
+    throw new Error('BACKUP_ENCRYPTION_KEY must be at least 16 characters')
+  }
   let contentType = 'application/json'
   let key = `backups/${startedAt.toISOString().slice(0, 10)}/barkat-${Date.now()}.json`
-  if (encKey && encKey.length >= 16) {
+  if (encKey) {
     const keyBuf = crypto.createHash('sha256').update(encKey).digest()
     const iv = crypto.randomBytes(12)
     const cipher = crypto.createCipheriv('aes-256-gcm', keyBuf, iv)
@@ -59,6 +63,12 @@ export async function createCloudBackup(
     contentType = 'application/octet-stream'
     key = key.replace(/\.json$/, '.enc')
   }
+
+  // Checksum the bytes that are actually stored (i.e. after optional
+  // encryption). verifyBackup re-downloads the stored object and compares its
+  // hash, so hashing plaintext here would make every encrypted backup fail
+  // verification and make the drill meaningless.
+  const checksum = crypto.createHash('sha256').update(buffer).digest('hex')
 
   let storageKey: string | null = null
   let storageUrl: string | null = null
@@ -138,8 +148,14 @@ export async function verifyBackup(id: string) {
   if (!log.storageKey) throw new Error('Backup has no stored object')
   const { getObjectBuffer } = await import('./storageService')
   const { body } = await getObjectBuffer(log.storageKey)
+  // Fail closed when there is no recorded checksum: without a baseline the
+  // downloaded bytes cannot be proven identical to what was backed up, so this
+  // must never be reported as verified (no false success).
+  if (!log.checksum) {
+    throw new Error('Backup has no checksum — cannot verify integrity')
+  }
   const actual = crypto.createHash('sha256').update(body).digest('hex')
-  if (log.checksum && actual !== log.checksum) {
+  if (actual !== log.checksum) {
     throw new Error('Backup integrity check failed: checksum mismatch')
   }
   await prisma.backupLog.update({ where: { id }, data: { verifiedAt: new Date() } })

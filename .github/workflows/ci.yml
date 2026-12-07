@@ -1,0 +1,147 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '20'
+  NEXT_TELEMETRY_DISABLED: '1'
+
+jobs:
+  desktop:
+    name: Desktop (Electron) typecheck, lint, unit tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck main and renderer
+        run: npm run typecheck
+      - name: Release lint (no warnings)
+        run: npm run lint:release
+      - name: Unit tests
+        run: npm run test
+      - name: Electron build
+        run: npx electron-vite build
+
+  backend:
+    name: Backend API typecheck, lint, tests, migrations on disposable Postgres
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: barkat
+          POSTGRES_PASSWORD: barkat_ci_password
+          POSTGRES_DB: barkat_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U barkat -d barkat_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://barkat:barkat_ci_password@localhost:5432/barkat_ci?schema=public
+      DIRECT_URL: postgresql://barkat:barkat_ci_password@localhost:5432/barkat_ci?schema=public
+      JWT_SECRET: ci-only-not-a-production-secret-0123456789
+      NODE_ENV: test
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install dependencies
+        # Reproducible when the committed lockfile is present (the goal);
+        # falls back to resolution only for a checkout where it is not yet
+        # tracked, so this job never fails merely because of commit timing.
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+      - name: Generate Prisma client
+        run: npx prisma generate
+      - name: Validate schema
+        run: npx prisma validate
+      - name: Apply migrations to a disposable database
+        run: npx prisma migrate deploy
+      - name: Verify migration state
+        run: npx prisma migrate status
+      - name: Seed disposable database
+        run: npm run db:seed
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Tests
+        run: npm test
+
+  web:
+    name: Web console typecheck, tests, production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Tests
+        run: npm test
+      - name: Production build
+        run: npm run build
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:3000
+
+  e2e:
+    name: Electron E2E release gate (manual dispatch only)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install dependencies (rebuilds better-sqlite3 for Electron)
+        run: npm ci --no-audit --no-fund
+      - name: Smoke gate
+        run: npm run test:smoke
+      - name: Playwright E2E
+        run: xvfb-run --auto-servernum npm run test:e2e
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report
+          if-no-files-found: ignore

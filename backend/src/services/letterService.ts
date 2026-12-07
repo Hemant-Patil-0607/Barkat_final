@@ -216,7 +216,7 @@ export async function listLetters(projectIds?: number[] | null, projectId?: numb
   else if (projectIds) where.projectId = { in: projectIds }
   return prisma.maintenanceLetter.findMany({
     where: where as never,
-    include: { unit: { select: { unitNumber: true, ownerName: true, sectorCode: true } }, project: { select: { name: true } }, addOns: true },
+    include: { unit: { select: { unitNumber: true, ownerName: true, sectorCode: true, contactNumber: true } }, project: { select: { name: true } }, addOns: true },
     orderBy: { generatedDate: 'desc' },
   })
 }
@@ -370,6 +370,11 @@ export async function bulkDeleteLetters(ids: number[], projectIds?: number[] | n
     for (const l of letters) if (!projectIds.includes(l.projectId)) throw new AppError(403, `Access denied to letter ${l.id}`, 'FORBIDDEN')
   }
   await prisma.maintenanceLetter.deleteMany({ where: { id: { in: ids } } })
+}
+
+/** PRA-5 (readiness audit): where-clause restricting add-ons to caller projects ({} for admins). */
+export function buildAddOnScopeWhere(projectIds?: number[] | null): Record<string, unknown> {
+  return projectIds ? { letter: { projectId: { in: projectIds } } } : {}
 }
 
 export async function getLetterAddOns(letterId: number, projectIds?: number[] | null) {

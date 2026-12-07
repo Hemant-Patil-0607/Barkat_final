@@ -17,11 +17,11 @@ import type { Response } from 'express'
 
 type ArchiverFactory = (format: 'zip', options?: { zlib?: { level?: number } }) => ArchiverInstance
 
-// @types/archiver@8 declares the Archiver class but not the callable factory the
-// runtime module exports (`require('archiver')('zip', options)`). This documented
-// cast keeps the exact runtime call while satisfying the type checker.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const archiver: ArchiverFactory = require('archiver')
+// @types/archiver@8 types the callable factory as the module's default export
+// (`archiver('zip', options)`); this cast pins the documented runtime signature.
+import archiverModule from 'archiver'
+
+const archiver = archiverModule as unknown as ArchiverFactory
 
 /** Guard against unbounded request runtime; matches the desktop folder-export scale. */
 export const MAX_ZIP_ENTRIES = 500
@@ -47,7 +47,7 @@ export interface ZipSink {
 /** Strip path separators / control chars and clamp length so entries cannot escape or collide. */
 export function safeZipEntryName(name: string): string {
   const cleaned = String(name || '')
-    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-')
+    .replace(/[\\/:*?"<>|\p{Cc}]+/gu, '-')
     .replace(/^\.+/, '')
     .trim()
     .slice(0, 120)

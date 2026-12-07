@@ -1,94 +1,116 @@
+/**
+ * End-to-end pipeline: project -> units -> rates -> billing -> PDF -> payment.
+ *
+ * Uses a real SQLite database in a temp directory. Earlier versions relied on
+ * './test-data' and minimal payloads that violated NOT NULL / bank-detail
+ * requirements, so billing always failed.
+ */
+
+import fs from 'fs'
+import path from 'path'
+
+const TEST_DATA_DIR = path.join(process.cwd(), '.test-pipeline', String(Date.now()))
+process.env.BARKAT_DB_PATH = path.join(TEST_DATA_DIR, 'barkat.test.db')
+process.env.BARKAT_USER_DATA_PATH = TEST_DATA_DIR
+
+jest.mock('electron', () => ({
+  app: {
+    getPath: jest.fn().mockReturnValue(TEST_DATA_DIR),
+    isPackaged: false,
+    getVersion: jest.fn().mockReturnValue('1.1.0')
+  },
+  ipcMain: { handle: jest.fn(), on: jest.fn() },
+  shell: { openPath: jest.fn(), showItemInFolder: jest.fn() },
+  dialog: { showMessageBox: jest.fn().mockResolvedValue({ response: 1 }) },
+  BrowserWindow: { getAllWindows: jest.fn(() => []) }
+}))
+
 import { dbService } from '../../main/db/database'
 import { projectService } from '../../main/services/ProjectService'
 import { unitService } from '../../main/services/UnitService'
 import { maintenanceLetterService } from '../../main/services/MaintenanceLetterService'
 import { maintenanceRateService } from '../../main/services/MaintenanceRateService'
 import { paymentService } from '../../main/services/PaymentService'
-import fs from 'fs'
-import path from 'path'
 
-// Mock Electron app path
-jest.mock('electron', () => ({
-  app: {
-    getPath: jest.fn().mockReturnValue('./test-data'),
-    isPackaged: false
-  }
-}))
+const createProject = (name: string): number =>
+  projectService.create({
+    name,
+    address: 'Sector 15, Ahmedabad',
+    city: 'Ahmedabad',
+    status: 'Active',
+    template_type: 'standard',
+    import_profile_key: 'standard_normalized',
+    account_name: 'Barkat Welfare Fund',
+    bank_name: 'Test Bank',
+    account_no: '123456789012',
+    ifsc_code: 'TEST0001234',
+    branch: 'Main Branch'
+  } as any)
+
+const createUnit = (projectId: number, unitNumber: string, areaSqft: number): number =>
+  unitService.create({
+    project_id: projectId,
+    unit_number: unitNumber,
+    sector_code: 'B',
+    owner_name: 'Jane Smith',
+    area_sqft: areaSqft,
+    unit_type: 'Bungalow',
+    status: 'Sold',
+    billing_address: 'Sector 15, Ahmedabad',
+    resident_address: 'Sector 15, Ahmedabad'
+  } as any)
 
 describe('End-to-End Pipeline Integration', () => {
-  beforeAll(async () => {
-    // Ensure test directory exists
-    if (!fs.existsSync('./test-data')) {
-      fs.mkdirSync('./test-data')
+  beforeAll(() => {
+    if (!fs.existsSync(TEST_DATA_DIR)) {
+      fs.mkdirSync(TEST_DATA_DIR, { recursive: true })
     }
-    // Initialize in-memory database for testing
-    // Note: In a real scenario, we might want to use a temporary file-based DB
   })
 
   afterAll(() => {
-    // Cleanup test data
-    if (fs.existsSync('./test-data')) {
-      fs.rmSync('./test-data', { recursive: true, force: true })
+    dbService.close()
+    if (fs.existsSync(TEST_DATA_DIR)) {
+      fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true })
     }
   })
 
   test('Complete Pipeline: Project -> Units -> Rates -> Billing -> PDF -> Payment', async () => {
-    // 1. Create Project
-    const projectId = projectService.create({
-      name: 'Green Valley Residency',
-      address: 'Sector 15, Ahmedabad',
-      city: 'Ahmedabad',
-      status: 'Active',
-      template_type: 'standard'
-    } as any)
+    const projectId = createProject('Green Valley Residency')
     expect(projectId).toBeGreaterThan(0)
 
-    // 2. Import/Create Units
-    const unitId = unitService.create({
-      project_id: projectId,
-      unit_number: 'B-101',
-      owner_name: 'Jane Smith',
-      area_sqft: 1500,
-      unit_type: 'Bungalow',
-      status: 'Active'
-    } as any)
+    const unitId = createUnit(projectId, 'B-101', 1500)
     expect(unitId).toBeGreaterThan(0)
 
-    // 3. Setup Maintenance Rates
     const rateId = maintenanceRateService.create({
       project_id: projectId,
       financial_year: '2024-25',
-      rate_per_sqft: 2.5,
       unit_type: 'Bungalow',
+      rate_per_sqft: 2.5,
       billing_frequency: 'YEARLY'
     } as any)
     expect(rateId).toBeGreaterThan(0)
 
-    // 4. Generate Maintenance Letter (Billing)
-    const letterDate = '2024-04-01'
-    const dueDate = '2024-06-30'
     const batchSuccess = maintenanceLetterService.createBatch(
       projectId,
       '2024-25',
-      letterDate,
-      dueDate,
+      '2024-04-01',
+      '2024-06-30',
       [unitId],
       []
     )
     expect(batchSuccess).toBe(true)
 
-    const letters = maintenanceLetterService.getAll()
-    const unitLetter = letters.find(l => l.unit_id === unitId && l.financial_year === '2024-25')
+    const unitLetter = maintenanceLetterService
+      .getAll()
+      .find((letter) => letter.unit_id === unitId && letter.financial_year === '2024-25')
     expect(unitLetter).toBeDefined()
-    // 1500 sqft * 2.5 rate = 3750
+    // 1500 sqft * 2.5 = 3750 with no GST and no add-ons.
     expect(unitLetter?.final_amount).toBe(3750)
 
-    // 5. Generate PDF
     const pdfPath = await maintenanceLetterService.generatePdf(unitLetter!.id!)
     expect(fs.existsSync(pdfPath)).toBe(true)
     expect(pdfPath).toContain('MaintenanceLetter_')
 
-    // 6. Record Payment
     const paymentId = paymentService.create({
       project_id: projectId,
       unit_id: unitId,
@@ -96,22 +118,19 @@ describe('End-to-End Pipeline Integration', () => {
       payment_date: '2024-05-15',
       payment_amount: 3750,
       payment_mode: 'Transfer',
-      financial_year: '2024-25'
+      financial_year: '2024-25',
+      payment_status: 'Received'
     } as any)
     expect(paymentId).toBeGreaterThan(0)
 
-    // 7. Verify Letter marked as paid (if logic exists)
-    const updatedLetter = maintenanceLetterService.getById(unitLetter!.id!)
-    // Assuming there's logic to link payment to letter status
-    // expect(updatedLetter?.is_paid).toBe(1)
+    expect(maintenanceLetterService.getById(unitLetter!.id!)?.is_paid).toBeTruthy()
   })
 
-  test('Error Scenario: Missing Rate prevents Billing', () => {
-    const projectId = projectService.create({ name: 'Error Test' } as any)
-    const unitId = unitService.create({ project_id: projectId, unit_number: 'E-1' } as any)
-    
-    // Attempt to create batch without rate
-    expect(() => {
+  test('Error Scenario: missing rate prevents billing', () => {
+    const projectId = createProject('Error Test')
+    const unitId = createUnit(projectId, 'E-1', 500)
+
+    expect(() =>
       maintenanceLetterService.createBatch(
         projectId,
         '2025-26',
@@ -120,33 +139,48 @@ describe('End-to-End Pipeline Integration', () => {
         [unitId],
         []
       )
-    }).toThrow() // Should throw due to missing rate
+    ).toThrow()
+
+    expect(
+      maintenanceLetterService.getAll().filter((letter) => letter.unit_id === unitId)
+    ).toHaveLength(0)
   })
 
-  test('Edge Case: Unit with 0 area', () => {
-    const projectId = projectService.create({ name: 'Zero Area Test' } as any)
-    const unitId = unitService.create({ 
-      project_id: projectId, 
-      unit_number: 'Z-0',
-      area_sqft: 0 
-    } as any)
-    
+  test('Error Scenario: units require a positive area', () => {
+    const projectId = createProject('Zero Area Test')
+
+    expect(() => createUnit(projectId, 'Z-0', 0)).toThrow(/area_sqft/)
+    expect(() => unitService.create({ project_id: projectId, unit_number: 'Z-NULL' } as any)).toThrow(
+      /area_sqft/
+    )
+    expect(unitService.getByProject(projectId)).toEqual([])
+  })
+
+  test('Rolls back the whole batch when one unit is invalid', () => {
+    const projectId = createProject('Batch Rollback Test')
+    const goodUnit = createUnit(projectId, 'R-1', 100)
+
     maintenanceRateService.create({
       project_id: projectId,
-      financial_year: '2024-25',
-      rate_per_sqft: 2.5
+      financial_year: '2025-26',
+      unit_type: 'Bungalow',
+      rate_per_sqft: 2,
+      billing_frequency: 'YEARLY'
     } as any)
 
-    maintenanceLetterService.createBatch(
-      projectId,
-      '2024-25',
-      '2024-04-01',
-      '2024-06-30',
-      [unitId],
-      []
-    )
+    expect(() =>
+      maintenanceLetterService.createBatch(
+        projectId,
+        '2025-26',
+        '2025-04-01',
+        '2025-06-30',
+        [goodUnit, 999999],
+        []
+      )
+    ).toThrow()
 
-    const letter = maintenanceLetterService.getAll().find(l => l.unit_id === unitId)
-    expect(letter?.final_amount).toBe(0) // 0 area * rate = 0
+    expect(
+      maintenanceLetterService.getAll().filter((letter) => letter.project_id === projectId)
+    ).toHaveLength(0)
   })
 })

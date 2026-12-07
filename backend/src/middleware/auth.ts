@@ -12,11 +12,12 @@ export interface AuthUser {
   projectIds: number[] | null // null = all projects (super_admin)
 }
 
-declare global {
-  namespace Express {
-    interface Request {
-      user?: AuthUser
-    }
+// Express's Request type lives in express-serve-static-core; augmenting that
+// interface avoids the legacy `namespace` merging syntax while keeping
+// `req.user` typed everywhere.
+declare module 'express-serve-static-core' {
+  interface Request {
+    user?: AuthUser
   }
 }
 

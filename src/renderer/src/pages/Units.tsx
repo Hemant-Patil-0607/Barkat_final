@@ -69,7 +69,7 @@ const Units: React.FC = () => {
       areaRange[0] !== null ||
       areaRange[1] !== null
     )
-  }, [workingProjectId, selectedUnitType, statusFilter, areaRange])
+  }, [searchText, workingProjectId, selectedUnitType, statusFilter, areaRange])
 
   const unitFilterFields = useMemo(
     () => [

@@ -491,7 +491,7 @@ const Payments: React.FC = () => {
         }
       )
     ],
-    [defaultFY, projects, uniqueFinancialYears]
+    [defaultFY, uniqueFinancialYears]
   )
 
   const paymentFilterValues = useMemo(

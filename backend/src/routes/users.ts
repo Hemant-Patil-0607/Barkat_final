@@ -21,7 +21,7 @@ router.get('/permissions', requirePermission('users:read'), async (_req, res, ne
 })
 
 router.get('/:id', requirePermission('users:read'), async (req, res, next) => {
-  try { res.json(await userService.getUserById(req.params.id)) } catch (e) { next(e) }
+  try { res.json(await userService.getUserById(String(req.params.id))) } catch (e) { next(e) }
 })
 
 const createSchema = z.object({
@@ -49,11 +49,11 @@ const updateSchema = z.object({
 })
 
 router.patch('/:id', requirePermission('users:write'), validateBody(updateSchema), async (req, res, next) => {
-  try { res.json(await userService.updateUser(req.params.id, req.body)) } catch (e) { next(e) }
+  try { res.json(await userService.updateUser(String(req.params.id), req.body)) } catch (e) { next(e) }
 })
 
 router.delete('/:id', requirePermission('users:delete'), async (req, res, next) => {
-  try { await userService.deleteUser(req.params.id); res.json({ success: true }) } catch (e) { next(e) }
+  try { await userService.deleteUser(String(req.params.id)); res.json({ success: true }) } catch (e) { next(e) }
 })
 
 export default router

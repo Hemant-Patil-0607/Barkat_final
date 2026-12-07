@@ -29,21 +29,21 @@ router.delete('/:id', requirePermission('billing:write'), async (req, res, next)
   try { await rateService.deleteRate(Number(req.params.id), req.user!.projectIds); res.json({ success: true }) } catch (e) { next(e) }
 })
 
-// Slabs
+// Slabs — PRA-1: pass caller scope through to the service
 router.get('/:rateId/slabs', requirePermission('billing:read'), async (req, res, next) => {
-  try { res.json(await rateService.listSlabs(Number(req.params.rateId))) } catch (e) { next(e) }
+  try { res.json(await rateService.listSlabs(Number(req.params.rateId), req.user!.projectIds)) } catch (e) { next(e) }
 })
 
 router.post('/:rateId/slabs', requirePermission('billing:write'), async (req, res, next) => {
-  try { res.status(201).json(await rateService.addSlab(Number(req.params.rateId), req.body)) } catch (e) { next(e) }
+  try { res.status(201).json(await rateService.addSlab(Number(req.params.rateId), req.body, req.user!.projectIds)) } catch (e) { next(e) }
 })
 
 router.patch('/slabs/:id', requirePermission('billing:write'), async (req, res, next) => {
-  try { res.json(await rateService.updateSlab(Number(req.params.id), req.body)) } catch (e) { next(e) }
+  try { res.json(await rateService.updateSlab(Number(req.params.id), req.body, req.user!.projectIds)) } catch (e) { next(e) }
 })
 
 router.delete('/slabs/:id', requirePermission('billing:write'), async (req, res, next) => {
-  try { await rateService.deleteSlab(Number(req.params.id)); res.json({ success: true }) } catch (e) { next(e) }
+  try { await rateService.deleteSlab(Number(req.params.id), req.user!.projectIds); res.json({ success: true }) } catch (e) { next(e) }
 })
 
 export default router

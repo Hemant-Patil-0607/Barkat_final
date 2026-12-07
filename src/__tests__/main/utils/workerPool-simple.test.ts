@@ -1,223 +1,166 @@
 /**
- * Simplified test suite for WorkerPool
- * Tests core functionality without complex async mocking
+ * Core WorkerPool behaviour: queue construction, priority ordering, status
+ * reporting and cancellation. Uses the real WorkerPool with worker_threads
+ * replaced by an EventEmitter double so tasks can be completed deterministically.
  */
 
-import { WorkerPool, CancellationToken, WorkerTask, ProgressEvent, TaskResult } from '../../../main/utils/workerPool'
+jest.mock('worker_threads', () => {
+  const { EventEmitter } = require('events')
+  class FakeWorker extends EventEmitter {
+    static instances: any[] = []
+    workerPath: string
+    constructor(workerPath: string) {
+      super()
+      this.workerPath = workerPath
+      FakeWorker.instances.push(this)
+    }
+    postMessage = jest.fn()
+    terminate = jest.fn(async () => 0)
+  }
+  return { Worker: FakeWorker, FakeWorker }
+})
+
+import { WorkerPool, WorkerTask } from '../../../main/utils/workerPool'
+
+const workerThreads = jest.requireMock('worker_threads') as { FakeWorker: any }
+
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 6; i++) await Promise.resolve()
+}
+
+const makeTask = (id: string, overrides: Partial<WorkerTask> = {}): WorkerTask => ({
+  id,
+  type: 'import',
+  data: {},
+  ...overrides
+})
 
 describe('WorkerPool - Core Functionality', () => {
-  let workerPool: WorkerPool
+  let pool: WorkerPool
 
   beforeEach(() => {
-    workerPool = new WorkerPool()
+    workerThreads.FakeWorker.instances.length = 0
+    pool = new WorkerPool()
   })
 
-  describe('Task Queue Management', () => {
-    test('should create worker pool instance', () => {
-      expect(workerPool).toBeInstanceOf(WorkerPool)
-    })
-
-    test('should enqueue task and return task ID', async () => {
-      const task: WorkerTask = {
-        id: 'test-task',
-        type: 'import',
-        data: { test: 'data' }
-      }
-
-      const taskId = await workerPool.enqueue(task)
-      expect(taskId).toBe('test-task')
-    })
-
-    test('should handle tasks with priority', async () => {
-      const highPriorityTask: WorkerTask = {
-        id: 'high-priority',
-        type: 'import',
-        data: { test: 'data' },
-        priority: 0
-      }
-
-      const lowPriorityTask: WorkerTask = {
-        id: 'low-priority',
-        type: 'billing',
-        data: { test: 'data' },
-        priority: 100
-      }
-
-      await workerPool.enqueue(lowPriorityTask)
-      await workerPool.enqueue(highPriorityTask)
-
-      expect(workerPool.getStatus('high-priority')).toBe('queued')
-      expect(workerPool.getStatus('low-priority')).toBe('queued')
-    })
-
-    test('should handle tasks without priority (default to 100)', async () => {
-      const task: WorkerTask = {
-        id: 'no-priority',
-        type: 'import',
-        data: { test: 'data' }
-      }
-
-      await workerPool.enqueue(task)
-      expect(workerPool.getStatus('no-priority')).toBe('queued')
-    })
+  test('creates independent pool instances', () => {
+    expect(pool).toBeInstanceOf(WorkerPool)
+    expect(new WorkerPool()).not.toBe(pool)
   })
 
-  describe('Status Tracking', () => {
-    test('should return queued status for enqueued tasks', async () => {
-      const task: WorkerTask = {
-        id: 'queued-task',
-        type: 'import',
-        data: { test: 'data' }
-      }
-
-      await workerPool.enqueue(task)
-      expect(workerPool.getStatus('queued-task')).toBe('queued')
-    })
-
-    test('should return unknown for non-existent tasks', () => {
-      expect(workerPool.getStatus('non-existent')).toBe('unknown')
-    })
+  test('enqueue returns the task id it was given', async () => {
+    const id = await pool.enqueue(makeTask('test-task'))
+    expect(id).toBe('test-task')
   })
 
-  describe('Cancellation', () => {
-    test('should cancel queued task', async () => {
-      const task: WorkerTask = {
-        id: 'queued-task',
-        type: 'import',
-        data: { test: 'data' }
-      }
+  test('starts tasks immediately up to the concurrency limit', async () => {
+    await pool.enqueue(makeTask('first'))
+    await pool.enqueue(makeTask('second'))
+    await flush()
 
-      await workerPool.enqueue(task)
-      workerPool.cancel('queued-task')
-
-      expect(workerPool.getStatus('queued-task')).toBe('unknown')
-    })
-
-    test('should handle cancellation of non-existent task', () => {
-      expect(() => {
-        workerPool.cancel('non-existent')
-      }).not.toThrow()
-    })
+    expect(pool.getStatus('first')).toBe('active')
+    expect(pool.getStatus('second')).toBe('active')
+    expect(workerThreads.FakeWorker.instances).toHaveLength(2)
   })
 
-  describe('Progress Callbacks', () => {
-    test('should register progress callback', () => {
-      const progressCallback = jest.fn()
-      
-      expect(() => {
-        workerPool.onProgress('test-task', progressCallback)
-      }).not.toThrow()
-    })
+  test('queues tasks beyond the concurrency limit', async () => {
+    await pool.enqueue(makeTask('first'))
+    await pool.enqueue(makeTask('second'))
+    await pool.enqueue(makeTask('third'))
+    await flush()
 
-    test('should register result callback', () => {
-      const resultCallback = jest.fn()
-      
-      expect(() => {
-        workerPool.onResult('test-task', resultCallback)
-      }).not.toThrow()
-    })
+    expect(pool.getStatus('third')).toBe('queued')
+    expect(workerThreads.FakeWorker.instances).toHaveLength(2)
   })
 
-  describe('Main Window Integration', () => {
-    test('should set main window', () => {
-      const mockWindow = {
-        webContents: { send: jest.fn() },
-        isDestroyed: jest.fn().mockReturnValue(false)
-      } as any
+  test('orders the queue by ascending priority (0 = highest)', async () => {
+    await pool.enqueue(makeTask('low', { priority: 100 }))
+    await pool.enqueue(makeTask('high', { priority: 0 }))
+    await flush()
 
-      expect(() => {
-        workerPool.setMainWindow(mockWindow)
-      }).not.toThrow()
-    })
+    // Both fit within the concurrency limit, so both start.
+    expect(pool.getStatus('high')).toBe('active')
+    expect(pool.getStatus('low')).toBe('active')
 
-    test('should handle null main window', () => {
-      expect(() => {
-        workerPool.setMainWindow(null as any)
-      }).not.toThrow()
-    })
+    // Higher priority queued tasks jump ahead of lower priority ones.
+    await pool.enqueue(makeTask('queued-low', { priority: 100 }))
+    await pool.enqueue(makeTask('queued-high', { priority: 1 }))
+    await flush()
+
+    expect((pool as any).taskQueue.map((t: WorkerTask) => t.id)).toEqual([
+      'queued-high',
+      'queued-low'
+    ])
   })
 
-  describe('Cancellation Tokens', () => {
-    test('should handle tasks with cancellation tokens', async () => {
-      const cancellationToken: CancellationToken = {
-        cancelled: false,
-        cancel: jest.fn()
-      }
+  test('defaults missing priority to 100', async () => {
+    await pool.enqueue(makeTask('first'))
+    await pool.enqueue(makeTask('second'))
+    await pool.enqueue(makeTask('no-priority'))
+    await pool.enqueue(makeTask('high', { priority: 5 }))
+    await flush()
 
-      const task: WorkerTask = {
-        id: 'cancellable-task',
-        type: 'import',
-        data: { test: 'data' },
-        cancellationToken
-      }
-
-      await workerPool.enqueue(task)
-      expect(workerPool.getStatus('cancellable-task')).toBe('queued')
-    })
+    expect((pool as any).taskQueue.map((t: WorkerTask) => t.id)).toEqual(['high', 'no-priority'])
   })
 
-  describe('Edge Cases', () => {
-    test('should handle empty task data', async () => {
-      const task: WorkerTask = {
-        id: 'empty-task',
-        type: 'import',
-        data: {}
-      }
-
-      await workerPool.enqueue(task)
-      expect(workerPool.getStatus('empty-task')).toBe('queued')
-    })
-
-    test('should handle various task types', async () => {
-      const tasks: WorkerTask[] = [
-        { id: 'import-task', type: 'import', data: {} },
-        { id: 'billing-task', type: 'billing', data: {} },
-        { id: 'batch-payments-task', type: 'batch-payments', data: {} },
-        { id: 'batch-pdf-task', type: 'batch-pdf', data: {} },
-        { id: 'backup-task', type: 'backup', data: {} },
-        { id: 'custom-task', type: 'custom', data: {} }
-      ]
-
-      for (const task of tasks) {
-        await workerPool.enqueue(task)
-        expect(workerPool.getStatus(task.id)).toBe('queued')
-      }
-    })
-
-    test('should handle task with special characters in ID', async () => {
-      const task: WorkerTask = {
-        id: 'task-with-special-chars-123_!@#',
-        type: 'import',
-        data: { test: 'data' }
-      }
-
-      await workerPool.enqueue(task)
-      expect(workerPool.getStatus('task-with-special-chars-123_!@#')).toBe('queued')
-    })
+  test('reports unknown for tasks that were never enqueued', () => {
+    expect(pool.getStatus('never-enqueued')).toBe('unknown')
   })
 
-  describe('Performance', () => {
-    test('should handle multiple tasks efficiently', async () => {
-      const startTime = Date.now()
-      
-      for (let i = 0; i < 100; i++) {
-        const task: WorkerTask = {
-          id: `task-${i}`,
-          type: 'import',
-          data: { index: i }
-        }
-        await workerPool.enqueue(task)
-      }
-      
-      const endTime = Date.now()
-      const duration = endTime - startTime
-      
-      expect(duration).toBeLessThan(1000) // Should complete within 1 second
-      
-      // Verify all tasks are queued
-      for (let i = 0; i < 100; i++) {
-        expect(workerPool.getStatus(`task-${i}`)).toBe('queued')
-      }
-    })
+  test('promotes a queued task once a slot frees up', async () => {
+    await pool.enqueue(makeTask('a'))
+    await pool.enqueue(makeTask('b'))
+    await pool.enqueue(makeTask('c'))
+    await flush()
+
+    expect(pool.getStatus('c')).toBe('queued')
+
+    workerThreads.FakeWorker.instances[0].emit('message', { success: true, result: 'ok' })
+    await flush()
+
+    expect(pool.getStatus('a')).toBe('complete')
+    expect(pool.getStatus('c')).toBe('active')
+  })
+
+  test('cancels a queued task without touching a worker', async () => {
+    await pool.enqueue(makeTask('a'))
+    await pool.enqueue(makeTask('b'))
+    await pool.enqueue(makeTask('c'))
+    await flush()
+
+    pool.cancel('c')
+
+    expect(pool.getStatus('c')).toBe('cancel')
+    expect(workerThreads.FakeWorker.instances[0].terminate).not.toHaveBeenCalled()
+  })
+
+  test('cancels an active task by terminating its worker', async () => {
+    await pool.enqueue(makeTask('active'))
+    await flush()
+
+    const worker = workerThreads.FakeWorker.instances[0]
+    pool.cancel('active')
+
+    expect(worker.terminate).toHaveBeenCalledTimes(1)
+    expect(pool.getStatus('active')).toBe('cancel')
+  })
+
+  test('cancelling an unknown task does not throw', () => {
+    expect(() => pool.cancel('non-existent')).not.toThrow()
+  })
+
+  test('registers progress and result callbacks without throwing', () => {
+    const onProgress = jest.fn()
+    const onResult = jest.fn()
+
+    expect(() => pool.onProgress('task', onProgress)).not.toThrow()
+    expect(() => pool.onResult('task', onResult)).not.toThrow()
+  })
+
+  test('accepts and clears the main window used for progress relay', () => {
+    const window = { webContents: { send: jest.fn() }, isDestroyed: jest.fn(() => false) }
+
+    expect(() => pool.setMainWindow(window as any)).not.toThrow()
+    expect(() => pool.setMainWindow(null as any)).not.toThrow()
   })
 })

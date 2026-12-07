@@ -7,7 +7,7 @@
 - **Auth:** bcryptjs + jsonwebtoken (Supabase Auth compatible)
 - **Validation:** Zod
 - **Storage:** Cloudflare R2 (S3-compatible)
-- **Payments:** Razorpay
+- **Payments:** Manual entry (cash/cheque/transfer/UPI) + Direct UPI/VPA with UTR reconciliation (no payment gateway)
 - **Messaging:** Meta WhatsApp Cloud API
 
 ## Setup

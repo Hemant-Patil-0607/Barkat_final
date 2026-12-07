@@ -78,13 +78,17 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
       if (cancelled) return
       const list = (data as unknown as Array<{ id: number; name: string }>).map((p) => ({ id: p.id, name: p.name }))
       setProjects(list)
-      // Auto-select first project if none selected
-      if (workingProjectId === null && list.length > 0) {
-        setWorkingProjectId(list[0].id)
-      }
     }).catch(() => { /* ignore */ })
     return () => { cancelled = true }
   }, [])
+
+  // Auto-select the first project when nothing is selected yet (cloud mode).
+  useEffect(() => {
+    if (!isCloudMode()) return
+    if (workingProjectId === null && projects.length > 0) {
+      setWorkingProjectId(projects[0].id)
+    }
+  }, [workingProjectId, projects, setWorkingProjectId])
 
   const routeMeta = useMemo(() => {
     const routes: Record<string, { title: string }> = {
@@ -124,7 +128,9 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
   const mobileSidebarWidth = isSmallMobile ? 256 : 304
   const mainContentWidth = isMobile ? '100%' : `calc(100% - ${contentOffset}px)`
 
-  const allMenuItems = [
+  // Static menu definition — memoised so its identity is stable across renders.
+  const allMenuItems = useMemo(
+    () => [
     {
       key: '/',
       icon: <DashboardOutlined />,
@@ -174,13 +180,15 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
       title: 'Settings',
       permission: 'settings:read',
     },
-  ]
+    ],
+    []
+  )
 
   // In cloud mode, filter by user permissions. In offline mode, show all.
   const menuItems = useMemo(() => {
     if (!isCloudMode()) return allMenuItems
     return allMenuItems.filter((item) => hasPermission(item.permission))
-  }, [hasPermission])
+  }, [hasPermission, allMenuItems])
 
   // Debounced resize handler for performance
   const handleResize = useDebounce(() => {

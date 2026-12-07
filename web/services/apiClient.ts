@@ -208,14 +208,16 @@ export const apiClient = {
     }
     return normalizeKeys(await res.json()) as T
   },
-  /** Binary download (PDF/XLSX) with the same base-URL + Bearer auth as httpFetch */
-  fetchPdf: async (path: string): Promise<Blob> => {
+  /** Binary download (PDF/XLSX) with the same base-URL + Bearer auth as httpFetch.
+   *  PRA-W1 (readiness audit): optional AbortSignal so batch tasks can be cancelled
+   *  (the original Acrobat-era Electron worker exposed the same capability). */
+  fetchPdf: async (path: string, signal?: AbortSignal): Promise<Blob> => {
     const baseUrl = getApiBaseUrl()
     if (!baseUrl) throw new Error('API base URL not configured')
     const token = getAuthToken()
     const headers: Record<string, string> = {}
     if (token) headers['Authorization'] = `Bearer ${token}`
-    const res = await fetch(`${baseUrl}${path}`, { method: 'GET', headers })
+    const res = await fetch(`${baseUrl}${path}`, { method: 'GET', headers, signal })
     if (!res.ok) {
       const body = await res.text()
       let message = body

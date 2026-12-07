@@ -1,5 +1,9 @@
 import { defineConfig } from '@playwright/test';
 
+// Never let a harness-provided ELECTRON_RUN_AS_NODE leak into Electron: it turns
+// the app into a headless Node process and the window never appears.
+delete process.env.ELECTRON_RUN_AS_NODE;
+
 export default defineConfig({
   testDir: './tests/e2e',
   testIgnore: ['**/full-journey.spec.ts', '**/full-journey-cypress.spec.ts'],

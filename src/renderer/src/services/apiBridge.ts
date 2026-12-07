@@ -230,7 +230,7 @@ const cloud = {
       apiClient.get<ProjectChargesConfig>(`/api/projects/${projectId}/charges-config`),
     saveChargesConfig: (config: ProjectChargesConfig) =>
       apiClient.put<ProjectChargesConfig>(`/api/projects/${config.project_id}/charges-config`, config),
-    importStandardWorkbookProject: (_payload: unknown) =>
+    importStandardWorkbookProject: () =>
       Promise.reject(new Error('Standard workbook import not available in cloud mode')),
     bulkDelete: (ids: number[]) =>
       Promise.all(ids.map((id) => apiClient.del<{ success: boolean }>(`/api/projects/${id}`))).then(() => ({ success: true })),
@@ -261,11 +261,11 @@ const cloud = {
     delete: (id: number) => apiClient.del<{ success: boolean }>(`/api/units/${id}`),
     bulkDelete: (ids: number[]) =>
       apiClient.post<{ success: boolean }>('/api/units/bulk-delete', { ids }),
-    bulkCreate: (_units: Unit[]) =>
+    bulkCreate: () =>
       Promise.reject(new Error('Bulk create not available in cloud mode')),
-    importUnits: (_units: Unit[]) =>
+    importUnits: () =>
       Promise.reject(new Error('Import units not available in cloud mode')),
-    importLedger: (_params: unknown) =>
+    importLedger: () =>
       Promise.reject(new Error('Import ledger not available in cloud mode')),
   },
 
@@ -312,9 +312,9 @@ const cloud = {
     }) => apiClient.post<LetterAddOn>('/api/letters/addons', params),
     deleteAddOn: (id: number) =>
       apiClient.del<{ success: boolean }>(`/api/letters/addons/${id}`),
-    getRecalculationContext: (_id: number) =>
+    getRecalculationContext: () =>
       Promise.reject(new Error('Recalculation context not available in cloud mode')),
-    recalculateFromCurrentRate: (_id: number) =>
+    recalculateFromCurrentRate: () =>
       Promise.reject(new Error('Recalculation not available in cloud mode')),
   },
 
@@ -367,7 +367,7 @@ const cloud = {
     },
     getAvailableFinancialYears: (projectId?: number) =>
       apiClient.get<string[]>(`/api/reports/financial-years${buildQuery({ projectId })}`),
-    exportFinancialReportExcel: (_payload: unknown) =>
+    exportFinancialReportExcel: () =>
       Promise.reject(new Error('Excel export not available in cloud mode')),
   },
 
@@ -388,17 +388,17 @@ const cloud = {
       const d = new Date().toISOString().slice(0, 10)
       return Promise.resolve(`barkat-backup-${d}.json`)
     },
-    exportBackup: async (_path: string) => {
+    exportBackup: async () => {
       const result = await apiClient.post<{ id: string; key: string; sizeBytes: number }>('/api/backups/')
       return { success: true, backupPath: result.key, size: result.sizeBytes }
     },
-    restoreBackup: (_path: string) =>
+    restoreBackup: () =>
       Promise.reject(new Error('Cloud restore not available')),
     createBackup: async () => {
       const result = await apiClient.post<{ id: string; key: string; sizeBytes: number }>('/api/backups/')
       return { success: true, backupPath: result.key }
     },
-    startAutoBackup: (_intervalDays?: number) =>
+    startAutoBackup: () =>
       Promise.resolve({ enabled: false, intervalDays: 7 }),
     stopAutoBackup: () =>
       Promise.resolve({ enabled: false }),
@@ -446,15 +446,15 @@ const cloud = {
   },
 
   shell: {
-    showItemInFolder: (_path: string) => { /* no-op in cloud */ },
-    openOutputFolder: async (_folderType: string) => { /* no-op in cloud */ },
-    exportOutputZip: async (_folderType: string, _destinationPath: string) =>
+    showItemInFolder: () => { /* no-op in cloud */ },
+    openOutputFolder: async () => { /* no-op in cloud */ },
+    exportOutputZip: async () =>
       ({ zipPath: '', fileCount: 0 }),
   },
 
   dialog: {
-    selectLocalFile: async (_options: unknown): Promise<string | null> => null,
-    saveFile: async (_options: unknown): Promise<string | null> => null,
+    selectLocalFile: async (): Promise<string | null> => null,
+    saveFile: async (): Promise<string | null> => null,
   },
 
   database: {
@@ -474,15 +474,15 @@ const cloud = {
   },
 
   worker: {
-    enqueueTask: async (_taskType: string, _data: Record<string, unknown>) =>
+    enqueueTask: async () =>
       ({ taskId: '' }),
-    getStatus: async (_taskId: string) => ({ status: 'not_supported' }),
-    cancel: async (_taskId: string) => { /* no-op */ },
-    onProgress: (_callback: (event: unknown) => void): (() => void) => () => { /* no-op */ },
+    getStatus: async () => ({ status: 'not_supported' }),
+    cancel: async () => { /* no-op */ },
+    onProgress: (): (() => void) => () => { /* no-op */ },
   },
 
   logging: {
-    getErrorLogs: async (_limit?: number) => [],
+    getErrorLogs: async () => [],
     clearErrorLogs: async () => ({ success: true }),
   },
 }
@@ -564,10 +564,10 @@ export const apiBridge = {
       return ipcApi.files
     }
     return {
-      copyAssetFile: async (_s: string, _t: string) =>
+      copyAssetFile: async () =>
         ({ success: false, error: 'File operations not available in cloud mode' }),
-      validateAssetFile: async (_p: string) =>
-        ({ exists: false, isValidImage: false, path: _p, error: 'File validation not available in cloud mode' }),
+      validateAssetFile: async () =>
+        ({ exists: false, isValidImage: false, path: '', error: 'File validation not available in cloud mode' }),
     }
   },
   get dryRun() {

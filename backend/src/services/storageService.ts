@@ -1,10 +1,12 @@
 /**
  * Cloud Storage — Cloudflare R2 (S3-compatible).
  * Stores PDFs (letters, receipts) and backup files.
- * Falls back to no-op when R2 is not configured, so dev works without keys.
+ * Fails closed when R2 is not configured; callers must not report a stored
+ * document or backup unless an object was really written.
  */
 
 import crypto from 'crypto'
+import { AppError } from '../middleware/error'
 
 export interface UploadResult {
   key: string
@@ -27,14 +29,12 @@ export function isStorageConfigured(): boolean {
 
 /**
  * Upload a buffer to R2. Requires `npm install @aws-sdk/client-s3` before deployment.
- * In dev without R2 keys, returns a mock URL and logs a warning.
+ * Without R2 keys, throws instead of returning a false-success URL.
  */
 export async function uploadToR2(key: string, body: Buffer, contentType: string): Promise<UploadResult> {
   const cfg = getR2Config()
   if (!cfg) {
-    console.warn('[STORAGE] R2 not configured — mock upload for key:', key)
-    const mockUrl = `https://mock-storage.local/${key}`
-    return { key, url: mockUrl }
+    throw new AppError(503, 'R2 not configured — set R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY', 'STORAGE_NOT_CONFIGURED')
   }
 
   // Lazy import so backend runs without @aws-sdk/client-s3 in dev
@@ -44,8 +44,7 @@ export async function uploadToR2(key: string, body: Buffer, contentType: string)
     S3Client = sdk.S3Client
     PutObjectCommand = sdk.PutObjectCommand
   } catch {
-    console.warn('[STORAGE] @aws-sdk/client-s3 not installed — mock upload for key:', key)
-    return { key, url: `${cfg.publicUrl}/${key}` || `https://${cfg.bucket}.${cfg.accountId}.r2.cloudflarestorage.com/${key}` }
+    throw new Error('R2 client is unavailable — install @aws-sdk/client-s3')
   }
 
   const client = new (S3Client as new (opts: Record<string, unknown>) => { send: (cmd: unknown) => Promise<void> })({
@@ -81,7 +80,7 @@ export async function deleteFromR2(key: string): Promise<void> {
 
 function requireR2Config(): { accountId: string; accessKeyId: string; secretAccessKey: string; bucket: string; publicUrl: string } {
   const cfg = getR2Config()
-  if (!cfg) throw new Error('R2 not configured — set R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY')
+  if (!cfg) throw new AppError(503, 'R2 not configured — set R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY', 'STORAGE_NOT_CONFIGURED')
   return cfg
 }
 

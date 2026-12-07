@@ -59,7 +59,12 @@ router.delete('/:id', requirePermission('projects:delete'), async (req, res, nex
 
 // Sector configs
 router.get('/:id/sector-configs', requirePermission('projects:read'), async (req, res, next) => {
-  try { res.json(await projectService.getSectorConfigs(Number(req.params.id))) } catch (e) { next(e) }
+  try {
+    // PRA-3 (readiness audit): scope check — these configs include bank details.
+    const id = Number(req.params.id)
+    if (req.user!.projectIds && !req.user!.projectIds.includes(id)) return res.status(403).json({ error: 'Access denied', code: 'FORBIDDEN' })
+    res.json(await projectService.getSectorConfigs(id))
+  } catch (e) { next(e) }
 })
 
 router.put('/:id/sector-configs', requirePermission('projects:write'), async (req, res, next) => {
@@ -73,7 +78,12 @@ router.put('/:id/sector-configs', requirePermission('projects:write'), async (re
 
 // Charges config
 router.get('/:id/charges-config', requirePermission('projects:read'), async (req, res, next) => {
-  try { res.json(await projectService.getChargesConfig(Number(req.params.id))) } catch (e) { next(e) }
+  try {
+    // PRA-3 (readiness audit): scope check — same as sector-configs.
+    const id = Number(req.params.id)
+    if (req.user!.projectIds && !req.user!.projectIds.includes(id)) return res.status(403).json({ error: 'Access denied', code: 'FORBIDDEN' })
+    res.json(await projectService.getChargesConfig(id))
+  } catch (e) { next(e) }
 })
 
 router.put('/:id/charges-config', requirePermission('projects:write'), async (req, res, next) => {

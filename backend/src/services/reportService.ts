@@ -36,7 +36,6 @@ export async function getFinancialReport(projectIds?: number[] | null, projectId
   // Collect all FYs
   const fySet = new Set<string>()
   for (const l of letters) fySet.add(l.financialYear)
-  for (const u of units) { /* ensure current FY included */ }
   const years = [...fySet].sort()
 
   const rows: Record<string, unknown>[] = []

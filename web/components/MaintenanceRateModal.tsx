@@ -742,17 +742,21 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
   }
 
   return (
-    <Modal
-      title={`Maintenance rates: ${projectName}`}
-      open={visible}
-      onCancel={onCancel}
-      footer={null}
-      width={900}
-      style={{ maxWidth: '95vw', maxHeight: '90vh', top: 20 }}
-      styles={{ body: { maxHeight: 'calc(90vh - 100px)', overflowY: 'auto', padding: '16px 24px' } }}
-      className="maintenance-rate-modal"
-      destroyOnHidden
-    >
+    <>
+      {/* Slab form renders conditionally inside the modal; keep the instance
+          connected at component root so slab form APIs are safe before it mounts. */}
+      <Form form={slabForm} component={false} />
+      <Modal
+        title={`Maintenance rates: ${projectName}`}
+        open={visible}
+        onCancel={onCancel}
+        footer={null}
+        width={900}
+        style={{ maxWidth: '95vw', maxHeight: '90vh', top: 20 }}
+        styles={{ body: { maxHeight: 'calc(90vh - 100px)', overflowY: 'auto', padding: '16px 24px' } }}
+        className="maintenance-rate-modal"
+        destroyOnHidden
+      >
       <div style={{ marginBottom: 20 }}>
         <div style={{ marginBottom: 12 }}>
           <Text strong style={{ fontSize: 16, display: 'block', marginBottom: 4 }}>
@@ -1115,6 +1119,7 @@ const MaintenanceRateModal: React.FC<MaintenanceRateModalProps> = ({
         </>
       )}
     </Modal>
+    </>
   )
 }
 

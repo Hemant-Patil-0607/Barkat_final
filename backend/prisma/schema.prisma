@@ -51,6 +51,7 @@ model Project {
   maintenanceRates    MaintenanceRate[]
   maintenanceLetters  MaintenanceLetter[]
   payments            Payment[]
+  paymentConfig       SocietyPaymentConfig?
   excelImportLogs     ExcelImportLog[]
   userAccess          UserProjectAccess[]
 
@@ -233,17 +234,28 @@ model Payment {
   referenceNumber  String?   @map("reference_number")
   chequeNumber     String?   @map("cheque_number")
   remarks          String?
-  paymentStatus    String    @default("Received") @map("payment_status") // Received | Pending
+  // Pending = recorded but not yet approved by an accountant; Received = verified;
+  // Reversed = confirmed payment later reversed (rows are never deleted).
+  paymentStatus    String    @default("Received") @map("payment_status") // Received | Pending | Reversed
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  // Phase 2: Online payment fields
-  gateway              String?   @map("gateway") // razorpay | phonepe | manual
+  // Verification trail (manual + direct-UPI workflows)
+  verifiedById     String?   @map("verified_by_id")
+  verifiedAt       DateTime? @map("verified_at") @db.Timestamptz(6)
+  reversedById     String?   @map("reversed_by_id")
+  reversedAt       DateTime? @map("reversed_at") @db.Timestamptz(6)
+  reversalReason   String?   @map("reversal_reason")
+
+  // Legacy online-gateway fields. Razorpay was removed from active processing;
+  // these columns and any historical values are preserved read-only so prior
+  // financial records stay auditable. New payments only use mode manual|upi.
+  gateway              String?   @map("gateway") // historical: razorpay | phonepe; active: manual | upi
   gatewayOrderId       String?   @map("gateway_order_id")
   gatewayPaymentId     String?   @map("gateway_payment_id")
   gatewayReference     String?   @map("gateway_reference")
   gatewaySignature     String?   @map("gateway_signature")
   currency             String    @default("INR")
-  gatewayStatus        String?   @map("gateway_status") // created | authorized | captured | failed | refunded
+  gatewayStatus        String?   @map("gateway_status") // historical gateway lifecycle
   paidAt               DateTime? @map("paid_at") @db.Timestamptz(6)
   failureReason        String?   @map("failure_reason")
   idempotencyKey       String?   @unique @map("idempotency_key")
@@ -261,6 +273,7 @@ model Payment {
   @@index([letterId])
   @@index([gatewayOrderId])
   @@index([gatewayPaymentId])
+  @@index([projectId, referenceNumber])
   @@map("payments")
 }
 
@@ -279,6 +292,9 @@ model Receipt {
   // Cloud storage reference (Phase 2)
   pdfStorageKey           String?  @map("pdf_storage_key")
   pdfStorageUrl           String?  @map("pdf_storage_url")
+  // Reversal keeps the receipt row for audit; voided receipts are not reissued.
+  status                  String   @default("active") // active | voided
+  voidedAt                DateTime? @map("voided_at") @db.Timestamptz(6)
 
   payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
 
@@ -427,9 +443,13 @@ model PaymentLink {
   token           String    @unique // secure random token for URL
   amount          Decimal   @db.Decimal(12, 2) // snapshot — recalculated on open
   currency        String    @default("INR")
-  status          String    @default("active") // active | paid | expired | cancelled
+  status          String    @default("active") // active | pending_verification | paid | expired | cancelled
   expiresAt       DateTime? @map("expires_at") @db.Timestamptz(6)
   paidAt          DateTime? @map("paid_at") @db.Timestamptz(6)
+  // Direct-UPI: owner-declared UTR awaits accountant verification. Never proof of receipt.
+  utr             String?   @map("utr")
+  utrSubmittedAt  DateTime? @map("utr_submitted_at") @db.Timestamptz(6)
+  // Legacy gateway order id — historical only after Razorpay removal.
   gatewayOrderId  String?   @map("gateway_order_id")
   createdById     String?   @map("created_by_id")
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -448,6 +468,7 @@ model WhatsAppLog {
   id              String    @id @default(cuid())
   projectId       Int?      @map("project_id")
   unitId          Int?      @map("unit_id")
+  letterId        Int?      @map("letter_id")
   paymentId       Int?      @map("payment_id")
   userId          String?   @map("user_id")
   recipientPhone  String    @map("recipient_phone")
@@ -456,6 +477,11 @@ model WhatsAppLog {
   wamId           String?   @map("wam_id") // WhatsApp message ID
   status          String    @default("pending") @map("status") // pending | sent | delivered | read | failed
   failureReason   String?   @map("failure_reason")
+  providerResponse Json?    @map("provider_response")
+  messageParams   Json?     @map("message_params")
+  attemptCount    Int       @default(1) @map("attempt_count")
+  lastAttemptAt   DateTime? @map("last_attempt_at") @db.Timestamptz(6)
+  nextRetryAt     DateTime? @map("next_retry_at") @db.Timestamptz(6)
   storageKey      String?   @map("storage_key") // R2 key for PDF attachment
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -523,4 +549,26 @@ model FileAsset {
   @@index([projectId])
   @@index([assetType])
   @@map("file_assets")
+}
+
+// CHG3-016: per-society direct-UPI payment configuration.
+// Each society exposes its own VPA + payee + instructions; the QR is generated
+// from the actual configured payment URI (never a static uploaded image that can
+// drift from the VPA). Owner UTR submissions are declarations, not proof of pay.
+model SocietyPaymentConfig {
+  id                Int      @id @default(autoincrement())
+  projectId         Int      @unique @map("project_id")
+  upiId             String?  @map("upi_id")
+  payeeName         String?  @map("payee_name")
+  bankDescription   String?  @map("bank_description")
+  qrCodePath        String?  @map("qr_code_path")
+  instructions      String?  @db.Text
+  isActive          Boolean  @default(false) @map("is_active")
+  updatedById       String?  @map("updated_by_id")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("society_payment_configs")
 }

@@ -39,11 +39,17 @@ test.describe('Barkat UI smoke', () => {
     test.setTimeout(120000)
     fs.mkdirSync(TEST_DATA_DIR, { recursive: true })
 
+    // Agent/CI shells may export ELECTRON_RUN_AS_NODE=1 (it is set by some
+    // build sandboxes). If inherited, Electron starts as a plain Node process,
+    // never opens a window, and Playwright fails with "Process failed to launch!".
+    // Strip it so the spec launches a real Electron window everywhere.
+    const launchEnv = { ...process.env }
+    delete launchEnv.ELECTRON_RUN_AS_NODE
     electronApp = await electron.launch({
       executablePath: electronBinaryPath,
       args: [APP_ENTRY],
       env: {
-        ...process.env,
+        ...launchEnv,
         BARKAT_DB_PATH: TEST_DB_PATH,
         BARKAT_USER_DATA_PATH: TEST_DATA_DIR,
         NODE_ENV: 'test'

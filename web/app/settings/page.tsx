@@ -4,10 +4,11 @@ import React, { useEffect, useState } from 'react'
 import { apiBridge } from '@/services/apiBridge'
 import { apiClient, isCloudMode } from '@/services/apiClient'
 import { useAuth } from '@/contexts/AuthContext'
-import { Card, Button, Typography, Space, Divider, Alert, Modal, Tag, Form, Input } from 'antd'
+import { Card, Button, Typography, Space, Divider, Alert, Modal, Tag, Form, Input, Select } from 'antd'
 import { DownloadOutlined, UploadOutlined, ToolOutlined, DatabaseOutlined, LockOutlined, CheckCircleOutlined } from '@ant-design/icons'
 import { appMessage as message } from '@/utils/appMessage'
 import { BackupExportResult, BackupRestoreResult } from '@/types'
+import DirectUpiSettings from '@/components/DirectUpiSettings'
 
 const { Title, Paragraph, Text } = Typography
 
@@ -63,6 +64,10 @@ const Settings: React.FC = () => {
   const [verifyResult, setVerifyResult] = useState<{ verified: boolean; id: string } | null>(null)
   const [changingPassword, setChangingPassword] = useState(false)
   const [passwordForm] = Form.useForm()
+  const [whatsappLogs, setWhatsappLogs] = useState<Array<Record<string, unknown>>>([])
+  const [whatsappStatus, setWhatsappStatus] = useState<string | undefined>()
+  const [whatsappRecipient, setWhatsappRecipient] = useState('')
+  const [retryingWhatsapp, setRetryingWhatsapp] = useState<string | null>(null)
   // antd v6: static Modal functions cannot consume the dynamic theme — hook-based modal matches projects/page.tsx.
   const [modal, modalContextHolder] = Modal.useModal()
   const latestBackup = backups[0]
@@ -90,6 +95,20 @@ const Settings: React.FC = () => {
   useEffect(() => {
     void loadDiagnostics()
   }, [])
+
+  const loadWhatsappLogs = async (): Promise<void> => {
+    try { setWhatsappLogs(await apiBridge.whatsapp.listLogs({ status: whatsappStatus, recipient: whatsappRecipient })) }
+    catch (error) { console.error('Failed to load WhatsApp history:', error); message.error('Could not load WhatsApp history') }
+  }
+
+  useEffect(() => { void loadWhatsappLogs() }, [whatsappStatus])
+
+  const retryWhatsapp = async (id: string): Promise<void> => {
+    setRetryingWhatsapp(id)
+    try { await apiBridge.whatsapp.retry(id); message.success('WhatsApp message retry queued'); await loadWhatsappLogs() }
+    catch (error) { message.error(error instanceof Error ? error.message : 'Could not retry WhatsApp message') }
+    finally { setRetryingWhatsapp(null) }
+  }
 
   const handleExport = async (): Promise<void> => {
     // CHG3-011: server creates the cloud backup, browser downloads the artifact.
@@ -277,6 +296,8 @@ const Settings: React.FC = () => {
           </Space>
         </div>
       </div>
+
+      <DirectUpiSettings />
 
         <div className="page-info-grid">
           {canManageBackups && (
@@ -476,6 +497,29 @@ const Settings: React.FC = () => {
             )}
           </Space>
         </div>
+      </Card>
+
+      <Card title="WhatsApp Delivery History" className="page-toolbar-card" style={{ marginTop: 16 }}>
+        <Space wrap style={{ marginBottom: 16 }}>
+          <Select allowClear placeholder="All statuses" style={{ width: 160 }} value={whatsappStatus} onChange={setWhatsappStatus} options={['pending', 'sent', 'delivered', 'read', 'failed'].map((value) => ({ value, label: value }))} />
+          <Input placeholder="Recipient phone" value={whatsappRecipient} onChange={(e) => setWhatsappRecipient(e.target.value)} onPressEnter={() => void loadWhatsappLogs()} style={{ width: 220 }} />
+          <Button onClick={() => void loadWhatsappLogs()}>Filter</Button>
+        </Space>
+        {whatsappLogs.length === 0 ? <Text type="secondary">No WhatsApp delivery records found.</Text> : whatsappLogs.map((log) => {
+          const id = String(log.id)
+          const status = String(log.status ?? 'unknown')
+          const retryable = status === 'failed' && Number(log.attemptCount ?? 0) < 3
+          return <div key={id} style={{ borderTop: '1px solid #f0f0f0', padding: '10px 0' }}>
+            <Space wrap>
+              <Tag color={status === 'failed' ? 'red' : status === 'delivered' || status === 'read' ? 'green' : 'blue'}>{status}</Tag>
+              <Text>{String(log.messageType ?? 'message')}</Text>
+              <Text type="secondary">{String(log.recipientPhone ?? '')}</Text>
+              <Text type="secondary">Attempts: {String(log.attemptCount ?? 0)}</Text>
+              {log.failureReason ? <Text type="danger">{String(log.failureReason)}</Text> : null}
+              {retryable ? <Button size="small" loading={retryingWhatsapp === id} onClick={() => void retryWhatsapp(id)}>Retry</Button> : null}
+            </Space>
+          </div>
+        })}
       </Card>
 
       <Modal

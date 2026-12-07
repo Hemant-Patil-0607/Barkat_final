@@ -12,8 +12,7 @@
  */
 import { prisma } from '../db/prisma'
 import { AppError } from '../middleware/error'
-import { normalizeMoney } from '../utils/money'
-import { commitLedger, type ShapedLedgerRow } from './importService'
+import type { ShapedLedgerRow } from './importService'
 
 // ---------------------------------------------------------------------------
 // Types (mirror preload/types shapes, snake_case)
@@ -682,15 +681,6 @@ function toFiniteNumber(v: unknown, fallback = 0): number {
   return Number.isFinite(n) ? n : fallback
 }
 
-function normalizeOptionalPercentage(...values: unknown[]): number | null {
-  for (const value of values) {
-    if (value === null || value === undefined || value === '') continue
-    const n = Number(value)
-    if (Number.isFinite(n)) return n
-  }
-  return null
-}
-
 function formatProjectCode(seq: number): string {
   return `PRJ-${String(seq).padStart(3, '0')}`
 }
@@ -966,16 +956,18 @@ export async function commitWorkbookProject(
     const ledgerRows: ShapedLedgerRow[] = payload.rows.map((r, i) => ({
       index: i + 1,
       unit_number: r.unit_number || '',
-      owner_name: r.owner_name || 'Unknown',
+      owner_name: r.owner_name == null ? 'Unknown' : String(r.owner_name),
       area_sqft: r.area_sqft || 1000,
-      unit_type: r.unit_type || 'Bungalow',
-      sector_code: r.sector_code ?? null,
-      contact_number: r.contact_number || '',
-      email: r.email || '',
-      status: r.status || 'Sold',
+      unit_type: r.unit_type == null ? 'Bungalow' : String(r.unit_type),
+      // Excel commonly parses numeric sector codes as numbers, while Prisma
+      // stores sectorCode as text. Normalize at the persistence boundary.
+      sector_code: r.sector_code == null ? null : String(r.sector_code).trim(),
+      contact_number: r.contact_number == null ? '' : String(r.contact_number),
+      email: r.email == null ? '' : String(r.email),
+      status: r.status == null ? 'Sold' : String(r.status),
       penalty: r.penalty || 0,
-      billing_address: r.billing_address || '',
-      resident_address: r.resident_address || '',
+      billing_address: r.billing_address == null ? '' : String(r.billing_address),
+      resident_address: r.resident_address == null ? '' : String(r.resident_address),
       years: (r.years ?? []).map((y) => ({
         financial_year: y.financial_year,
         base_amount: y.base_amount,
@@ -988,7 +980,7 @@ export async function commitWorkbookProject(
       })),
     }))
     const { commitLedger } = await import('./importService')
-    const ledgerResult = await commitLedger(tx as never, projectId, ledgerRows)
+    await commitLedger(tx as never, projectId, ledgerRows)
 
     // Rates (+ slabs replace)
     let importedRateCount = 0

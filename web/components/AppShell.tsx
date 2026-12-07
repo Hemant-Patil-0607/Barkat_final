@@ -268,13 +268,17 @@ const AppShell: React.FC<AppShellProps> = ({ children }) => {
         aria-label="Primary navigation"
         onClick={({ key }) => handleMenuClick(key)}
       />
-      {isCloudMode() && user && !isMobile && !collapsed && (
+      {isCloudMode() && user && (isMobile || !collapsed) && (
         <div style={{
-          position: 'absolute',
-          bottom: 0,
-          left: 0,
-          right: 0,
+          // PRA-W5 (readiness audit): reachable on mobile too — the drawer body
+          // scrolls, so the block flows below the menu instead of overlaying it.
+          position: isMobile ? 'static' : 'absolute',
+          bottom: isMobile ? undefined : 0,
+          left: isMobile ? undefined : 0,
+          right: isMobile ? undefined : 0,
+          marginTop: isMobile ? 'auto' : undefined,
           padding: '12px 16px',
+          paddingBottom: isMobile ? 24 : undefined,
           borderTop: '1px solid rgba(255, 255, 255, 0.08)',
           background: 'rgba(0, 0, 0, 0.15)',
         }}>
@@ -351,7 +355,10 @@ const AppShell: React.FC<AppShellProps> = ({ children }) => {
         styles={{
           body: {
             padding: 0,
-            background: 'linear-gradient(180deg, #0d1f1a 0%, #102822 100%)'
+            background: 'linear-gradient(180deg, #0d1f1a 0%, #102822 100%)',
+            // PRA-W5: flex column so the Log out block pins to the drawer bottom.
+            display: 'flex',
+            flexDirection: 'column'
           },
           header: {
             background: 'linear-gradient(180deg, #0d1f1a 0%, #102822 100%)',
