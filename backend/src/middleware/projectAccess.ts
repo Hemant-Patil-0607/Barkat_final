@@ -4,7 +4,10 @@ import { AppError } from './error'
 /**
  * Ensure the authenticated user has access to the project referenced in
  * req.params.projectId or req.body.projectId or req.query.projectId.
- * Super admin (projectIds === null) bypasses.
+ *
+ * Scope comes from the tenant model (see middleware/auth.ts): a project is in
+ * reach only while the caller holds both the grant and an active society
+ * membership. A platform administrator (the `platform:admin` right) bypasses.
  */
 export function requireProjectAccess(paramName = 'projectId') {
   return (req: Request, _res: Response, next: NextFunction): void => {
@@ -13,7 +16,7 @@ export function requireProjectAccess(paramName = 'projectId') {
       next(new AppError(401, 'Not authenticated', 'UNAUTHORIZED'))
       return
     }
-    if (user.projectIds === null) {
+    if (user.isPlatformAdmin || user.projectIds === null) {
       next()
       return
     }
@@ -40,14 +43,15 @@ export function requireProjectAccess(paramName = 'projectId') {
 
 /**
  * Filter helper: returns Prisma where clause for project scoping.
- * If user is super_admin, returns empty (no filter).
- * Otherwise returns { projectId: { in: [...] } } or { id: { in: [...] } } for projects table.
+ * A platform administrator gets no filter; everyone else gets the projects they
+ * may actually reach. An empty scope matches nothing rather than everything.
  */
 export function projectScopeFilter(
-  user: { projectIds: number[] | null } | undefined,
-  field: string,
+  user: { projectIds: number[] | null; isPlatformAdmin?: boolean } | undefined,
+  field: string
 ): Record<string, unknown> | undefined {
-  if (!user || user.projectIds === null) return undefined
+  if (!user) return undefined
+  if (user.isPlatformAdmin || user.projectIds === null) return undefined
   if (user.projectIds.length === 0) return { [field]: { in: [-1] } } // no access → match nothing
   return { [field]: { in: user.projectIds } }
 }

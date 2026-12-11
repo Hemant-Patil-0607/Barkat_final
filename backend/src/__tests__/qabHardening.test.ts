@@ -15,6 +15,10 @@
 jest.mock('../db/prisma', () => ({
   prisma: {
     user: { findUnique: jest.fn() },
+    // I2b: authenticate() resolves the caller's tenant scope from the grant
+    // and membership tables.
+    userProjectAccess: { findMany: jest.fn(async () => []) },
+    societyMembership: { findMany: jest.fn(async () => []) },
     project: { findUnique: jest.fn() },
     unit: { findMany: jest.fn(), findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
     maintenanceLetter: { findUnique: jest.fn(), findMany: jest.fn(), create: jest.fn() },
@@ -199,6 +203,9 @@ describe('QAB-3 — authenticate(): tampered/corrupted JWT is 401, never 500', (
   })
 
   it('valid token proceeds to the user lookup (behavior preserved)', async () => {
+    // The scope resolution reads the grant and membership tables.
+    ;(prisma.userProjectAccess.findMany as unknown as jest.Mock).mockResolvedValue([])
+    ;(prisma.societyMembership.findMany as unknown as jest.Mock).mockResolvedValue([])
     userFind.mockResolvedValue({
       id: 'user-1',
       email: 'admin@barkat.local',

@@ -5,6 +5,7 @@ import { App as AntdApp, ConfigProvider } from 'antd'
 import { AuthProvider } from './AuthContext'
 import { WorkingFinancialYearProvider } from './WorkingFinancialYearContext'
 import { WorkingProjectProvider } from './WorkingProjectContext'
+import { FinancialYearProvider } from './FinancialYearContext'
 import { bindMessageApi } from '@/utils/appMessage'
 import { bindNotificationApi } from '@/utils/appNotification'
 
@@ -75,7 +76,9 @@ export default function Providers({ children }: { children: React.ReactNode }) {
           <AuthProvider>
             <WorkingFinancialYearProvider>
               <WorkingProjectProvider>
-                {children}
+                <FinancialYearProvider>
+                  {children}
+                </FinancialYearProvider>
               </WorkingProjectProvider>
             </WorkingFinancialYearProvider>
           </AuthProvider>

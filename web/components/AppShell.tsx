@@ -22,6 +22,8 @@ import { useWorkingProject } from '@/contexts/WorkingProjectContext'
 import { isCloudMode, isAuthenticated } from '@/services/apiClient'
 import { apiBridge } from '@/services/apiBridge'
 import BreadcrumbNavigation from './BreadcrumbNavigation'
+import CommandPalette from './CommandPalette'
+import { useCommandPalette } from '@/hooks/useCommandPalette'
 
 const { Sider, Content, Header } = AntLayout
 
@@ -71,6 +73,9 @@ const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const {
     token: { colorBgContainer }
   } = theme.useToken()
+
+  // Command palette
+  const { open: paletteOpen, close: closePalette } = useCommandPalette()
 
   useEffect(() => {
     const width = window.innerWidth
@@ -461,6 +466,7 @@ const AppShell: React.FC<AppShellProps> = ({ children }) => {
             {children}
           </div>
         </Content>
+        <CommandPalette open={paletteOpen} onClose={closePalette} />
       </AntLayout>
     </AntLayout>
   )

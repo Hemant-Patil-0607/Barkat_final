@@ -1,15 +1,24 @@
 import { prisma } from '../db/prisma'
 import { AppError } from '../middleware/error'
+import { provisionSocietyForProject, removeSocietyBoundary } from './tenancyService'
 
 function formatProjectCode(n: number): string {
   return `PRJ-${String(n).padStart(3, '0')}`
 }
 
-async function ensureProjectCode(projectId: number): Promise<void> {
-  const project = await prisma.project.findUnique({ where: { id: projectId }, select: { projectCode: true } })
+type ProjectCodeClient = {
+  project: {
+    findUnique: (args: unknown) => Promise<{ projectCode: string | null } | null>
+    findMany: (args: unknown) => Promise<Array<{ projectCode: string | null }>>
+    update: (args: unknown) => Promise<unknown>
+  }
+}
+
+async function ensureProjectCode(projectId: number, client: ProjectCodeClient = prisma as unknown as ProjectCodeClient): Promise<void> {
+  const project = await client.project.findUnique({ where: { id: projectId }, select: { projectCode: true } })
   if (project?.projectCode) return
 
-  const all = await prisma.project.findMany({ select: { projectCode: true } })
+  const all = await client.project.findMany({ select: { projectCode: true } })
   const used = new Set(all.map((p) => p.projectCode).filter(Boolean) as string[])
   let next = 1
   for (const code of used) {
@@ -18,7 +27,7 @@ async function ensureProjectCode(projectId: number): Promise<void> {
   }
   let candidate = formatProjectCode(next)
   while (used.has(candidate)) candidate = formatProjectCode(++next)
-  await prisma.project.update({ where: { id: projectId }, data: { projectCode: candidate } })
+  await client.project.update({ where: { id: projectId }, data: { projectCode: candidate } })
 }
 
 export async function listProjects(projectIds?: number[] | null) {
@@ -33,36 +42,42 @@ export async function getProjectById(id: number, projectIds?: number[] | null) {
   return project
 }
 
-export async function createProject(data: Record<string, unknown>) {
+export async function createProject(data: Record<string, unknown>, actorId?: string | null) {
   if (!data.name || typeof data.name !== 'string' || !data.name.trim()) {
     throw new AppError(400, 'Project name is required', 'VALIDATION_ERROR')
   }
-  const project = await prisma.project.create({
-    data: {
-      name: (data.name as string).trim(),
-      location: (data.location as string) || null,
-      totalUnits: data.total_units != null ? Number(data.total_units) : null,
-      address: (data.address as string) || null,
-      city: (data.city as string) || null,
-      state: (data.state as string) || null,
-      pincode: (data.pincode as string) || null,
-      status: (data.status as string) || 'Active',
-      accountName: (data.account_name as string) || null,
-      bankName: (data.bank_name as string) || null,
-      accountNo: (data.account_no as string) || null,
-      ifscCode: (data.ifsc_code as string) || null,
-      branch: (data.branch as string) || null,
-      branchAddress: (data.branch_address as string) || null,
-      qrCodePath: (data.qr_code_path as string) || null,
-      templateType: (data.template_type as string) || 'standard',
-      paymentModes: (data.payment_modes as string) || null,
-      contactEmail: (data.contact_email as string) || null,
-      contactPhone: (data.contact_phone as string) || null,
-      importProfileKey: (data.import_profile_key as string) || null,
-    },
+  // Creating a society and its owning organisation is one atomic act: a
+  // project must never exist outside a tenancy boundary.
+  const projectId = await prisma.$transaction(async (tx) => {
+    const project = await tx.project.create({
+      data: {
+        name: (data.name as string).trim(),
+        location: (data.location as string) || null,
+        totalUnits: data.total_units != null ? Number(data.total_units) : null,
+        address: (data.address as string) || null,
+        city: (data.city as string) || null,
+        state: (data.state as string) || null,
+        pincode: (data.pincode as string) || null,
+        status: (data.status as string) || 'Active',
+        accountName: (data.account_name as string) || null,
+        bankName: (data.bank_name as string) || null,
+        accountNo: (data.account_no as string) || null,
+        ifscCode: (data.ifsc_code as string) || null,
+        branch: (data.branch as string) || null,
+        branchAddress: (data.branch_address as string) || null,
+        qrCodePath: (data.qr_code_path as string) || null,
+        templateType: (data.template_type as string) || 'standard',
+        paymentModes: (data.payment_modes as string) || null,
+        contactEmail: (data.contact_email as string) || null,
+        contactPhone: (data.contact_phone as string) || null,
+        importProfileKey: (data.import_profile_key as string) || null,
+      },
+    })
+    await ensureProjectCode(project.id, tx as unknown as ProjectCodeClient)
+    await provisionSocietyForProject(tx, project.id, { createdById: actorId ?? null })
+    return project.id
   })
-  await ensureProjectCode(project.id)
-  return prisma.project.findUnique({ where: { id: project.id } })
+  return prisma.project.findUnique({ where: { id: projectId } })
 }
 
 export async function updateProject(id: number, data: Record<string, unknown>) {
@@ -88,7 +103,12 @@ export async function updateProject(id: number, data: Record<string, unknown>) {
 }
 
 export async function deleteProject(id: number) {
-  await prisma.project.delete({ where: { id } })
+  // Removing a society removes its tenancy boundary, including the owning
+  // organisation, so no orphan organisation is left behind.
+  await prisma.$transaction(async (tx) => {
+    await removeSocietyBoundary(tx as never, id)
+    await tx.project.delete({ where: { id } })
+  })
 }
 
 export async function getSectorConfigs(projectId: number) {

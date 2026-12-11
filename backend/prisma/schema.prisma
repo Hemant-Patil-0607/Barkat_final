@@ -54,6 +54,7 @@ model Project {
   paymentConfig       SocietyPaymentConfig?
   excelImportLogs     ExcelImportLog[]
   userAccess          UserProjectAccess[]
+  society             Society?
 
   @@map("projects")
 }
@@ -571,4 +572,168 @@ model SocietyPaymentConfig {
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@map("society_payment_configs")
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// I1 — Tenancy Core
+//
+// Barkat is a society ERP that can also be operated through management
+// companies, not a management-company application with societies underneath.
+// Therefore:
+//   • a society has exactly ONE owning organisation
+//   • a MANAGEMENT_COMPANY owns no society; it reaches societies only through
+//     explicit ManagementRelationship rows
+//   • a society's financial identity never changes when its manager changes —
+//     nothing about management lives on Society or Project
+//
+// Identity strategy (approved): new entities use globally unique UUID public
+// keys. The legacy numeric ids stay exactly where they are. `Society.projectId`
+// links the tenancy row to the existing `projects` row so no business table
+// needs a new foreign key until the incremental UUID FK migration (I2/I3).
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// INDIVIDUAL_SOCIETY — the society's own organisation (owns exactly 1 society).
+/// MANAGEMENT_COMPANY — manages societies through management_relationships and
+/// owns none of their finances.
+model Organisation {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  type        String // INDIVIDUAL_SOCIETY | MANAGEMENT_COMPANY
+  name        String
+  slug        String   @unique
+  status      String   @default("active") // active | suspended | archived
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  ownedSociety           Society?               @relation("SocietyOwner")
+  memberships            OrganisationMembership[]
+  managedRelationships   ManagementRelationship[] @relation("ManagingOrg")
+  clientRelationships    ManagementRelationship[] @relation("SocietyOrg")
+
+  @@index([type])
+  @@map("organisations")
+}
+
+/// The operational and financial boundary. Owned by exactly one organisation.
+model Society {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  // One society per owning organisation (approved model A1).
+  organisationId String   @unique @map("organisation_id") @db.Uuid
+  // Links to the existing projects row. Unique: one society per legacy project.
+  projectId      Int      @unique @map("project_id")
+  name           String
+  code           String?  // society-internal code (projects.project_code)
+  status         String   @default("active") // active | inactive | archived
+  createdById    String?  @map("created_by_id")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // The owning organisation can never be deleted out from under a society.
+  organisation Organisation          @relation("SocietyOwner", fields: [organisationId], references: [id], onDelete: Restrict)
+  // Deleting a society's project removes its tenancy row with it, so a project
+  // can never be left unowned; the organisation row is cleaned up explicitly.
+  project      Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  memberships  SocietyMembership[]
+  invitations  Invitation[]
+  sequences    ReceiptSequence[]
+
+  @@index([organisationId])
+  @@map("societies")
+}
+
+model OrganisationMembership {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organisationId String   @map("organisation_id") @db.Uuid
+  userId         String   @map("user_id")
+  roleKey        String   @map("role_key") // organisation_owner | organisation_admin | member
+  status         String   @default("active") // active | suspended | removed
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, userId], map: "organisation_memberships_org_user_key")
+  @@index([userId])
+  @@map("organisation_memberships")
+}
+
+/// Mirrors user_project_access during I1 (dual write). It will become the
+/// authoritative society-level grant once tenant context is enforced (I2).
+model SocietyMembership {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  societyId   String    @map("society_id") @db.Uuid
+  userId      String    @map("user_id")
+  roleKey     String    @map("role_key") // society_admin | accountant | billing_staff | viewer | resident
+  status      String    @default("active") // active | invited | suspended | removed
+  grantedById String?   @map("granted_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  society Society @relation(fields: [societyId], references: [id], onDelete: Cascade)
+
+  @@unique([societyId, userId], map: "society_memberships_society_user_key")
+  @@index([userId])
+  @@map("society_memberships")
+}
+
+/// Explicit, revocable operator relationship. Managing an organisation never
+/// grants ownership of its societies' funds, ledgers or records.
+model ManagementRelationship {
+  id                         String    @id @default(uuid(7)) @db.Uuid
+  managementOrganisationId   String    @map("management_organisation_id") @db.Uuid
+  societyOrganisationId      String    @map("society_organisation_id") @db.Uuid
+  status                     String    @default("invited") // invited | active | suspended | ended
+  startsAt                   DateTime? @map("starts_at") @db.Timestamptz(6)
+  endedAt                    DateTime? @map("ended_at") @db.Timestamptz(6)
+  createdById                String?   @map("created_by_id")
+  createdAt                  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  managementOrganisation Organisation @relation("ManagingOrg", fields: [managementOrganisationId], references: [id], onDelete: Restrict)
+  societyOrganisation    Organisation @relation("SocietyOrg", fields: [societyOrganisationId], references: [id], onDelete: Restrict)
+
+  @@unique([managementOrganisationId, societyOrganisationId], map: "management_relationships_pair_key")
+  @@index([societyOrganisationId])
+  @@index([status])
+  @@map("management_relationships")
+}
+
+/// Invite-only onboarding. Exactly one of organisation_id / society_id is set
+/// (enforced by a CHECK constraint). Only a hash of the token is stored.
+model Invitation {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  organisationId  String?   @map("organisation_id") @db.Uuid
+  societyId       String?   @map("society_id") @db.Uuid
+  email           String
+  roleKey         String    @map("role_key")
+  tokenHash       String    @unique @map("token_hash")
+  invitedById     String?   @map("invited_by_id")
+  expiresAt       DateTime  @map("expires_at") @db.Timestamptz(6)
+  acceptedAt      DateTime? @map("accepted_at") @db.Timestamptz(6)
+  acceptedUserId  String?   @map("accepted_user_id")
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  society Society? @relation(fields: [societyId], references: [id], onDelete: Cascade)
+
+  @@index([email])
+  @@index([societyId])
+  @@map("invitations")
+}
+
+/// Atomic per-society receipt counter. Numbers are allocated inside the caller's
+/// transaction so two concurrent payments can never share a receipt number and
+/// no MAX(receipt_number)+1 race exists.
+model ReceiptSequence {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  societyId     String   @map("society_id") @db.Uuid
+  financialYear String   @default("") @map("financial_year") // '' = one running series for the society
+  prefix        String   @default("REC")
+  nextNumber    Int      @default(1) @map("next_number")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  society Society @relation(fields: [societyId], references: [id], onDelete: Cascade)
+
+  @@unique([societyId, financialYear, prefix], map: "receipt_sequences_scope_key")
+  @@map("receipt_sequences")
 }

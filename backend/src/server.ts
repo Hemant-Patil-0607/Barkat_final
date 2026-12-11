@@ -9,6 +9,7 @@ import { logger } from './utils/logger'
 import { runStartupPreflight } from './config/startupConfig'
 import { prisma } from './db/prisma'
 import { processDueRetries } from './services/whatsappService'
+import { platformScope, runWithTenantScope } from './tenant/context'
 import { errorHandler, notFound } from './middleware/error'
 import authRoutes from './routes/auth'
 import userRoutes from './routes/users'
@@ -25,6 +26,7 @@ import backupRoutes from './routes/backup'
 import addonTemplateRoutes from './routes/addonTemplates'
 import filesRoutes from './routes/files'
 import databaseRoutes from './routes/database'
+import tenancyRoutes from './routes/tenancy'
 
 const app = express()
 
@@ -35,12 +37,14 @@ app.use(pinoHttp({ logger }))
 app.use(helmet())
 
 // CORS
-const allowedOrigins = (process.env.CORS_ORIGIN ?? 'http://localhost:5173').split(',').map((s) => s.trim())
+const allowedOrigins = (process.env.CORS_ORIGIN ?? 'http://localhost:5173')
+  .split(',')
+  .map((s) => s.trim())
 app.use(
   cors({
     origin: allowedOrigins,
-    credentials: true,
-  }),
+    credentials: true
+  })
 )
 
 // Stricter rate limiting for auth
@@ -52,7 +56,7 @@ const authLimiter = rateLimit({
   max: Number(process.env.AUTH_RATE_LIMIT_MAX_REQUESTS ?? 10),
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: 'Too many login attempts, try again later', code: 'RATE_LIMITED' },
+  message: { error: 'Too many login attempts, try again later', code: 'RATE_LIMITED' }
 })
 app.use('/api/auth/login', authLimiter)
 app.use('/api/auth/refresh', authLimiter)
@@ -81,8 +85,8 @@ app.use(
       req.path.startsWith('/api/whatsapp/webhook') ||
       req.path === '/health' ||
       req.path === '/api/health' ||
-      req.path === '/api/health/ready',
-  }),
+      req.path === '/api/health/ready'
+  })
 )
 
 // Public WhatsApp webhook (no auth — Meta HMAC signature is the authentication).
@@ -105,10 +109,14 @@ app.get('/api/health', (_req, res) => {
 // the product serve real data right now".
 app.get('/api/health/ready', async (_req, res) => {
   try {
-    await prisma.$queryRaw`SELECT 1`
+    // The probe is a system actor with no tenant of its own, so it runs in a
+    // platform scope — the same connection and the same role the app uses.
+    await runWithTenantScope(platformScope('readiness'), () => prisma.$queryRaw`SELECT 1`)
     res.json({ status: 'ready', database: 'up', timestamp: new Date().toISOString() })
   } catch {
-    res.status(503).json({ status: 'unavailable', database: 'down', timestamp: new Date().toISOString() })
+    res
+      .status(503)
+      .json({ status: 'unavailable', database: 'down', timestamp: new Date().toISOString() })
   }
 })
 
@@ -124,10 +132,11 @@ app.use('/api/payment-links', paymentLinkRoutes)
 app.use('/api/whatsapp', whatsappRoutes)
 app.use('/api/reports', reportRoutes)
 app.use('/api/settings', settingRoutes)
-  app.use('/api/backups', backupRoutes)
-  app.use('/api/addon-templates', addonTemplateRoutes)
-  app.use('/api/files', filesRoutes)
-  app.use('/api/database', databaseRoutes)
+app.use('/api/backups', backupRoutes)
+app.use('/api/addon-templates', addonTemplateRoutes)
+app.use('/api/files', filesRoutes)
+app.use('/api/database', databaseRoutes)
+app.use('/api/tenancy', tenancyRoutes)
 
 // 404 + error handler
 app.use(notFound)
@@ -144,7 +153,14 @@ if (process.env.NODE_ENV !== 'test') {
     console.log(`[BARKAT API] Health: http://localhost:${PORT}/health`)
   })
   if (process.env.WHATSAPP_RETRY_WORKER_ENABLED !== 'false') {
-    const timer = setInterval(() => { void processDueRetries() }, Number(process.env.WHATSAPP_RETRY_INTERVAL_MS ?? 60000))
+    const timer = setInterval(
+      () => {
+        // The worker is a system actor: it retries messages for every society,
+        // so it runs in a platform scope rather than a caller's.
+        void runWithTenantScope(platformScope('whatsapp-retry-worker'), () => processDueRetries())
+      },
+      Number(process.env.WHATSAPP_RETRY_INTERVAL_MS ?? 60000)
+    )
     timer.unref()
   }
 }

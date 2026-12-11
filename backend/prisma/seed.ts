@@ -63,8 +63,23 @@ const PERMISSIONS = [
   { key: 'whatsapp:write', displayName: 'Send WhatsApp', module: 'whatsapp', action: 'write' }
 ] as const
 
+/**
+ * Platform-level rights. These are deliberately NOT part of PERMISSIONS: the
+ * `administrator` role also receives every ordinary permission, and it is a
+ * tenant role (a society's administration). Only the platform operator may hold
+ * `platform:admin`.
+ */
+const PLATFORM_PERMISSIONS = [
+  {
+    key: 'platform:admin',
+    displayName: 'Platform Administration',
+    module: 'platform',
+    action: 'admin'
+  }
+] as const
+
 const ROLES: Record<string, string[]> = {
-  super_admin: PERMISSIONS.map((p) => p.key),
+  super_admin: [...PERMISSIONS.map((p) => p.key), ...PLATFORM_PERMISSIONS.map((p) => p.key)],
   administrator: PERMISSIONS.map((p) => p.key),
   manager: [
     'dashboard:read',
@@ -147,6 +162,22 @@ async function main(): Promise<void> {
     })
   }
   console.log(`  ${PERMISSIONS.length} permissions seeded`)
+
+  console.log('Seeding platform permissions...')
+  for (const perm of PLATFORM_PERMISSIONS) {
+    await prisma.permission.upsert({
+      where: { key: perm.key },
+      update: { displayName: perm.displayName, module: perm.module, action: perm.action },
+      create: {
+        key: perm.key,
+        displayName: perm.displayName,
+        description: perm.displayName,
+        module: perm.module,
+        action: perm.action
+      }
+    })
+  }
+  console.log(`  ${PLATFORM_PERMISSIONS.length} platform permissions seeded`)
 
   console.log('Seeding roles...')
   for (const [roleName, permKeys] of Object.entries(ROLES)) {

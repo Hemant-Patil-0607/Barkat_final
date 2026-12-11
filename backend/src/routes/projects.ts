@@ -37,7 +37,7 @@ router.get('/:id', requirePermission('projects:read'), async (req, res, next) =>
 })
 
 router.post('/', requirePermission('projects:write'), async (req, res, next) => {
-  try { res.status(201).json(await projectService.createProject(req.body)) } catch (e) { next(e) }
+  try { res.status(201).json(await projectService.createProject(req.body, req.user?.id)) } catch (e) { next(e) }
 })
 
 router.patch('/:id', requirePermission('projects:write'), async (req, res, next) => {

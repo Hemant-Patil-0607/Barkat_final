@@ -13,6 +13,7 @@
 import { prisma } from '../db/prisma'
 import { AppError } from '../middleware/error'
 import type { ShapedLedgerRow } from './importService'
+import { provisionSocietyForProject } from './tenancyService'
 
 // ---------------------------------------------------------------------------
 // Types (mirror preload/types shapes, snake_case)
@@ -875,6 +876,9 @@ export async function commitWorkbookProject(
       const createdProject = (await tx.project.create({ data: toPrismaProjectCreate(merged as Record<string, unknown>, projectName) as never })) as unknown as { id: number }
       projectId = createdProject.id
       created = true
+      // An imported society is a society: give it its tenancy row in the same
+      // transaction so no project can exist outside an organisation.
+      await provisionSocietyForProject(tx as never, projectId, {})
     }
 
     // Sector configs: merge incoming + existing + project defaults, replace-all save
